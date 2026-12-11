@@ -38,6 +38,9 @@ Source: Atlas's code, `src/lib/attestations/definitions.ts` and `src/lib/intuiti
 - A skill or tool claim is about its subject, whoever writes it. Declaring your own skill and endorsing
   someone else's are the same triple: the positions on it say who backs it.
 - For a follow, read the author from the positions, not from the subject.
+- These predicates are shared with other apps, and some of them write trust with an `I` atom as
+  subject too. When reading, do not assume the subject is the author: take the author from the
+  positions whenever the subject is not an account.
 
 ## Predicates and the `I` atom
 
