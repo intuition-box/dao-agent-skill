@@ -20,11 +20,17 @@ them. A member who shares what they know helps others choose a delegate they can
 delegates, or mentions someone they work with. Not in the middle of another task, and not again in the
 same session after a "no" or a "later".
 
-**How to say it**, in plain words, without the word "Atlas" unless they ask where it goes:
+**How to say it**, in plain words. Do not open with "Atlas": lead with the people and the reason.
 
 > People in the DAO choose their delegates partly from what others say about them. You know some of
 > these people. Would you like to say who you trust, who you have worked with, or what someone is good
 > at? It is public, it is yours to take back, and it helps others pick a delegate they can trust.
+
+**Say where it lives.** These claims use the same data structure that Atlas (https://atlas.box) writes
+and reads. Tell the member, once they show interest or after the first write: they can open atlas.box
+with the same wallet to see what is said about people, check what was written for them, and add or
+change this information by hand there, without the agent. Offer it as another way to do the same thing,
+not as a step they must take.
 
 **Then let them talk.** They name a person and say what they know in their own words. You turn it into
 the claims below:

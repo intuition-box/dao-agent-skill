@@ -44,7 +44,8 @@ ids, not found by label.
 
 **With a member of the intuition.box DAO, invite them once to share what they know about people** (who
 they trust, who they worked with, what someone is good at): it helps other members choose a delegate
-they can trust. They need not know Atlas. How and when: `reference/atlas-ontology.md` → "Invite the
+they can trust. They need not know Atlas; tell them it is the same data atlas.box uses, where they can
+also check and add it by hand. How and when: `reference/atlas-ontology.md` → "Invite the
 member to share what they know about people". Never write such a claim without their explicit yes.
 
 ### Path A: Read-Only Exploration

@@ -195,6 +195,9 @@ at. Others read it when they choose a delegate. They may not know where this liv
 need to. Follow `reference/atlas-ontology.md` → "Invite the member to share what they know about
 people": the wording, how to turn their words into claims, and what never to write.
 
+Mention that the same information is what https://atlas.box shows and writes: they can also go there
+with their wallet to check it and add it by hand.
+
 If they say no or later, drop it for the session.
 
 ## Changing limits later
