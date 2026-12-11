@@ -34,6 +34,10 @@ signing question together if you can. Then:
 
 Only then plan the write itself.
 
+**If the request concerns the intuition.box DAO's Quest app** (a quest, a quest proposal, an entry, a
+vote, a member nomination, https://quest.dao.intuition.box), read `reference/quest-ontology.md` first: it
+gives the exact claims the app reads and writes, and which ones only count when an admin backs them.
+
 ### Path A: Read-Only Exploration
 
 For searching atoms, browsing triples, analyzing the graph, or discovering positions — no wallet or on-chain setup needed.
@@ -224,6 +228,9 @@ operations/                       (Path B: writes — run session setup first)
 reference/ (delegated writes)
   delegation.md                   Paths B1/B2/B3, host detection, scopes, security model, addresses, errors
   delegation-authority.md         Checks run before every delegated write and before storing a delegation
+
+reference/ (intuition.box DAO)
+  quest-ontology.md               Quest app: quests, quest proposals, entries, votes and member nominations as claims
 
 delegation/                       Scripts for B2/B3 — run with `node <skill>/delegation/run.mjs <command>`
 ```

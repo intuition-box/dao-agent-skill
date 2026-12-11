@@ -3,6 +3,9 @@
 For members of the Quest DAO app who want this agent to act for them, with the day-to-day limits set in
 their **Quest profile** instead of in the terminal.
 
+**What the member will ask next:** to propose a quest, submit an entry, vote, or nominate a member. The
+claims behind each are in `reference/quest-ontology.md`; read it before acting for them.
+
 **How to recognise the request:** the member pastes a prompt copied from their Quest profile. It names an
 **agent delegation account** (an address), the network, and asks you to set up the agent. Use this file,
 not `delegation-setup-b3.md`.
