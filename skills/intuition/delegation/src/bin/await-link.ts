@@ -25,11 +25,12 @@ import { fileURLToPath } from "node:url";
 import { publicClient } from "../core/client.js";
 import { bool, chainFlag, fail, main, out, parseArgs, str } from "../core/cli.js";
 import { DEFAULT_QUEST_URL, handoffAnswers, handoffUrl, returnUrlOf } from "../core/handoff.js";
+import { checkQuestUrl } from "../core/quest-site.js";
 import { resolveNetwork } from "../core/networks.js";
 import { agentWalletClient } from "../core/ows.js";
 import { accountDeployJson, ensureAgentDelegationAccount } from "../core/quest-account.js";
 import { currentSetupCode, questWallet } from "../core/setup-code.js";
-import { handoffPath, loadAgentConfig, loadHandoff, saveSetupCode, type HandoffState } from "../core/store.js";
+import { handoffPath, loadAgentConfig, loadHandoff, saveQuestSite, saveSetupCode, type HandoffState } from "../core/store.js";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -37,22 +38,6 @@ function timeoutMinutes(v: string | undefined): number {
   const n = v === undefined ? 30 : Number(v);
   if (!Number.isFinite(n) || n <= 0 || n > 1440) fail("bad_argument", `--timeout-min must be a number of minutes, up to 1440, got "${v}"`);
   return n;
-}
-
-/** https, or http on this computer (development). The setup goes in the fragment, so the address itself must not have one. */
-function questUrl(v: string | undefined): string {
-  const given = v ?? DEFAULT_QUEST_URL;
-  let u: URL;
-  try {
-    u = new URL(given);
-  } catch {
-    return fail("bad_argument", `--quest-url is not a web address: "${given}"`);
-  }
-  const local = ["localhost", "127.0.0.1", "[::1]"].includes(u.hostname);
-  if (u.protocol !== "https:" && !(u.protocol === "http:" && local)) fail("bad_argument", `--quest-url must start with https:// (http:// only for localhost), got "${given}"`);
-  if (given.includes("#")) fail("bad_argument", "--quest-url must not contain a # part");
-  if (u.username || u.password) fail("bad_argument", "--quest-url must not contain a user name or password");
-  return given;
 }
 
 /** Open the member's default browser. Resolves false when no opener could be started. */
@@ -111,10 +96,12 @@ main(async () => {
   const agent = (loadAgentConfig() ?? fail("no_agent", "run provision-agent first")).address;
   const wallet = questWallet(args, net);
   const minutes = timeoutMinutes(str(args, "timeout-min"));
-  const quest = questUrl(str(args, "quest-url"));
+  const quest = checkQuestUrl(str(args, "quest-url") ?? DEFAULT_QUEST_URL);
   const client = publicClient(net);
   const built = await currentSetupCode(client, net, wallet, agent);
   saveSetupCode(net.chainId, wallet, built.code);
+  // Remembered for the commands that later name the member's profile or ask the Quest publisher (quest-delegation, quest-relay).
+  saveQuestSite(net.chainId, wallet, quest);
 
   // The account must exist before a link can be checked: created at signing, retried here if that failed.
   const account = await ensureAgentDelegationAccount(client, net, wallet, () => agentWalletClient(net));

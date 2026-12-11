@@ -10,6 +10,11 @@
  *   $INTUITION_HOME/delegations/<chainId>/<account>/history/{ceiling,link}-<scope>-<hash>.json
  *   $INTUITION_HOME/delegations/<chainId>/<account>/quest-setup-code.txt       (the code handed to the Quest profile)
  *   $INTUITION_HOME/delegations/<chainId>/<account>/quest-handoff.json         (Quest: state of the `await-link` listener)
+ *   $INTUITION_HOME/delegations/<chainId>/<account>/quest.json                 (Quest: the profile address the setup was opened at)
+ *   $INTUITION_HOME/delegations/<chainId>/<account>/quest-voices.json          (Quest: the voices the member carries that
+ *       were seen, and what the member answered about relaying each)
+ *   $INTUITION_HOME/delegations/<chainId>/<account>/quest-relays.json          (Quest: the relays this agent signed for the
+ *       member's delegation account)
  *   $INTUITION_HOME/agent.json                                        (agent OWS wallet name)
  * A signed delegation is a bearer credential only for its `delegate` (the agent), and holds no key.
  */
@@ -267,6 +272,104 @@ export function loadHandoff(chainId: number, account: Address): HandoffState | n
   } catch {
     return null; // being written, or damaged: treated as absent
   }
+}
+
+// ───────────────────────────── Quest: vote delegation (voices, relays) ─────────────────────────────
+
+/** Where the member's Quest profile is: the address `await-link` opened (from the `Quest:` line of the setup prompt). */
+export type QuestSite = { questUrl: string; savedAt: string };
+
+const questSitePath = (chainId: number, account: Address) => join(dirFor(chainId, account), "quest.json");
+
+export function saveQuestSite(chainId: number, account: Address, questUrl: string): string {
+  mkdirSync(dirFor(chainId, account), { recursive: true, mode: 0o700 });
+  const p = questSitePath(chainId, account);
+  writePrivateAtomic(p, { questUrl, savedAt: new Date().toISOString() } satisfies QuestSite);
+  return p;
+}
+
+const readJson = <T>(p: string): T | null => {
+  if (!existsSync(p)) return null;
+  try {
+    return JSON.parse(readFileSync(p, "utf8")) as T;
+  } catch {
+    return null; // damaged: treated as absent
+  }
+};
+
+export const loadQuestSite = (chainId: number, account: Address) => readJson<QuestSite>(questSitePath(chainId, account));
+
+/** What is remembered about one voice the member carries. Keyed by the carried delegation's hash. */
+export type VoiceMemory = {
+  /** The wallet whose voice it is, and the wallet that handed it on. */
+  owner: Address;
+  from: Address;
+  firstSeenAt: string;
+  /** The member's last answer about relaying it; absent until they answered. */
+  answer?: "relayed" | "declined";
+  answeredAt?: string;
+  declinedAt?: string;
+  relayedAt?: string;
+  /** The member's delegates (lowercase, sorted) when they answered: a no is asked again only once these changed. */
+  delegatesAtAnswer?: string[];
+};
+
+export type VoicesMemory = { version: 1; lastCheckedAt?: string; voices: Record<string, VoiceMemory> };
+
+const voicesPath = (chainId: number, account: Address) => join(dirFor(chainId, account), "quest-voices.json");
+
+export const loadVoices = (chainId: number, account: Address): VoicesMemory => {
+  const m = readJson<VoicesMemory>(voicesPath(chainId, account));
+  return m && m.version === 1 && m.voices && typeof m.voices === "object" ? m : { version: 1, voices: {} };
+};
+
+export function saveVoices(chainId: number, account: Address, m: VoicesMemory): string {
+  mkdirSync(dirFor(chainId, account), { recursive: true, mode: 0o700 });
+  const p = voicesPath(chainId, account);
+  writePrivateAtomic(p, m);
+  return p;
+}
+
+/**
+ * A relay this agent signed as a signer of the member's delegation account. `signed`: not published yet
+ * (published again on the next run, never signed twice); `published`; `revoked` (disabled on chain).
+ */
+export type RelayRecord = {
+  hash: Hex;
+  /** The carried delegation it passes on (its `authority`). */
+  voice: Hex;
+  owner: Address;
+  /** The delegate's wallet (the published triple's object) and the delegation account the relay names. */
+  to: Address;
+  toManager: Address;
+  capWei: string;
+  domainId: Hex;
+  delegation: DelegationJson;
+  signedAt: string;
+  state: "signed" | "published" | "revoked";
+  publishedAt?: string;
+  tripleId?: Hex;
+  publishTxs?: Hex[];
+  revokedAt?: string;
+  revokeTx?: Hex;
+};
+
+export type RelaysFile = { version: 1; relays: Record<string, RelayRecord> };
+
+const relaysPath = (chainId: number, account: Address) => join(dirFor(chainId, account), "quest-relays.json");
+
+export const loadRelays = (chainId: number, account: Address): RelaysFile => {
+  const m = readJson<RelaysFile>(relaysPath(chainId, account));
+  return m && m.version === 1 && m.relays && typeof m.relays === "object" ? m : { version: 1, relays: {} };
+};
+
+export function saveRelay(chainId: number, account: Address, r: RelayRecord): string {
+  mkdirSync(dirFor(chainId, account), { recursive: true, mode: 0o700 });
+  const file = loadRelays(chainId, account);
+  file.relays[r.hash.toLowerCase()] = r;
+  const p = relaysPath(chainId, account);
+  writePrivateAtomic(p, file);
+  return p;
 }
 
 /**

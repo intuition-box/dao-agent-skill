@@ -46,10 +46,19 @@ Artifacts:
 - `skills/intuition/delegation/test/unit.test.ts`, `skills/intuition/delegation/test/quest.test.ts`,
   `skills/intuition/delegation/test/handoff.test.ts` (the `await-link` listener, with a temporary home and
   a stand-in for the chain reads)
+- `skills/intuition/delegation/test/quest-voice.test.ts` (Quest vote delegation: accounts, relays, the
+  published payload, shares and the relay plan held to the Quest app's own functions through
+  `quest-voice-vectors.json` — regenerated with `quest-voice-vectors.gen.mjs`, bun and a checkout of the
+  app; the allowlist of calls signed for the delegation account; the signer state; the memory of answers)
 - `skills/intuition/delegation/test/e2e-b3.ts`, `skills/intuition/delegation/test/e2e-b2.ts`
 - `skills/intuition/delegation/test/e2e-quest.ts` (Quest variant: ceilings, the agent delegation account
   created by the agent, setup / link codes, the `await-link` browser handoff with its detached listener,
   the `[working link, ceiling]` chain, redeemer check, revocation — fork only)
+- `skills/intuition/delegation/test/e2e-quest-delegation.ts` (Quest vote delegation on a **testnet** fork,
+  the only chain with the Quest contracts: the agent added as a signer by a user operation of the
+  member's wallet, `quest-delegation`, `quest-voices` and its memory, `quest-relay` — dry run, yes, no,
+  the publisher down then back, relays brought up to date, revocation through the EntryPoint. The indexer
+  and the Quest publisher are stand-ins served by the test)
 
 Run:
 ```bash
@@ -58,6 +67,7 @@ npm test                                                   # unit, offline
 anvil --fork-url https://rpc.intuition.systems/http --chain-id 1155 --hardfork prague &
 node --import tsx test/e2e-b3.ts && node --import tsx test/e2e-b2.ts && node --import tsx test/e2e-quest.ts
 # testnet fork: anvil … testnet RPC --chain-id 13579 --port 8546, then E2E_RPC=http://127.0.0.1:8546 E2E_CHAIN=testnet
+#   E2E_RPC=http://127.0.0.1:8546 node --import tsx test/e2e-quest-delegation.ts      # testnet fork only
 # live testnet (spends ~0.03 tTRUST per suite, returns leftovers):
 #   E2E_LIVE=1 E2E_CHAIN=testnet E2E_RPC=https://testnet.rpc.intuition.systems/http E2E_FUNDER=<ows wallet> node --import tsx test/e2e-b3.ts
 ```

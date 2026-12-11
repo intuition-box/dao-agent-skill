@@ -118,7 +118,7 @@ Deposit FOR or AGAINST on `(entry, best of, quest)` during the session.
   but do not enter the result.
 - An agent acting for a member under a delegation deposits **as the member's wallet** (receiver = the
   wallet): it is the member's own vote, valid during the whole session. This is different from the
-  app's vote delegation between members, which this skill does not handle.
+  app's vote delegation between members: see "Vote delegation" below.
 - Votes are positions: withdrawing one before the session ends removes it from the result.
 
 **A vote given as a percentage** ("put 30% on this entry") can mean two things. Ask which, before
@@ -141,6 +141,93 @@ only if the member's limits allow withdrawals: `status` → `quest.scopes.positi
 list `redeem`. When it does not, **say so before placing the vote**: *"With your current limits I can
 place this vote but not take it back; you can withdraw it yourself at any time, or allow withdrawals in
 your Quest profile."* Then place it if they still want it.
+
+## Vote delegation
+
+A member can delegate their voice to other members, and pass on the voices they carry. What the agent
+does with that — check for new carried voices at each interaction, relay them with the member's yes —
+is in `operations/quest-delegation.md`. Testnet (13579) only: the contracts are not deployed on mainnet.
+
+### The accounts
+
+Each wallet has two smart accounts (MetaMask Delegation Framework 1.3.0), at addresses that follow from
+the wallet alone (SimpleFactory CREATE2):
+
+- a **voting account** — a `HybridDeleGator` owned by the wallet, empty salt: holds the voting budget;
+- a **delegation account** — a `MultiSigDeleGator`, `initialize([wallet], 1)`, salt
+  `keccak256("quest.delegation-manager.v<n>")`, `n` from 1 to 5; the active one is the one the wallet's
+  live manager link names. Signers: the wallet, its browser keys, the agent key when the member adds it.
+
+### The chain of a voice
+
+Each link is a signed delegation of the framework, with a `QuestVoteEnforcer` caveat
+(`0xEF4bf8cD70729BD1121011D25b58830fD52328C6` on 13579) and, only with an expiry, a `TimestampEnforcer`:
+
+| Link | delegator → delegate | `authority` | Enforcer terms | Signed by |
+|---|---|---|---|---|
+| **manager link** | the owner's voting account → their delegation account | root | 128 bytes: wallet, domain, cap per quest, the delegation account | the wallet |
+| **delegation** | the owner's delegation account → the delegate's delegation account | the manager link's hash | 160 bytes: the owner's wallet, domain, cap per quest, zero, the hash of the delegate's manager link (zero while they have none) | a signer of the owner's delegation account |
+| **relay** | the carrier's delegation account → the next delegate's | the hash of the delegation or relay the carrier received | 160 bytes: the **owner's** wallet, same domain (or one quest of it), a cap at most the parent's, zero, the next delegate's manager link hash | a signer of the carrier's delegation account |
+
+The domain is the collection atom `Intuition.box Quest` ("every quest") or one quest's atom.
+
+### How it is published
+
+| Fact | Claim | Notes |
+|---|---|---|
+| A delegation or a relay | `(Thing, delegates to, account atom of the delegate's wallet)` | the Thing is pinned; `name` = `Quest delegation <hash>` or `Quest relay <hash>` |
+| A manager link | `(account atom of the wallet, has delegation manager, Thing)` | `name` = `Quest manager link <hash>` |
+
+The Thing's `description` is the payload, a JSON string:
+
+```json
+{"type":"quest-delegation","version":2,"chainId":13579,"kind":"delegation|relay|manager-link",
+ "from":"<wallet that signs: the owner, or the carrier for a relay>","to":"<the delegate's wallet>",
+ "delegation":{"delegate":"0x…","delegator":"0x…","authority":"0x…","caveats":[{"enforcer":"0x…","terms":"0x…"}],"salt":"0x… (32 bytes)","signature":"0x…"}}
+```
+
+`image` and `url` are empty strings. `delegates to` is resolved by label like the other predicates (the
+structured atom, not a `TextObject`); `has delegation manager` is a fixed term id of the deployment.
+
+A published row **counts** only if all of this holds:
+
+- its creator is the `from` wallet, **or** the Quest publisher (`0x0bCA5Bd498d089e4585c6e2D02dD73AAaE28A234`
+  on 13579) while it still holds a position on the triple — the publisher withdraws when a delegation is
+  revoked. A claim created by anyone else, the agent's own wallet included, is ignored;
+- the payload's `to` is the account the triple points at, and its `chainId` is the chain;
+- the delegator and delegate are delegation accounts of `from` and `to`, and the delegator account
+  accepts the signature (ERC-1271);
+- its whole chain can be rebuilt from published parents up to a manager link from the owner's voting
+  account, every signature holds, and nothing in it is disabled on the DelegationManager.
+
+### Reading
+
+- **The voices a wallet carries**: the rows whose object is the wallet's account atom, each checked as
+  above; the wallet's own voice and expired ones left out. The cap is the lowest of the chain.
+- **A wallet's delegates**: the rows it published, or that the publisher published with it as `from`,
+  of kind `delegation`. Shares are each delegate's part of the total of the caps.
+- **The relays a wallet signed**: the same rows, of kind `relay`; a relay's `authority` names the carried
+  voice it passes on.
+
+`quest-voices` does all of this and returns the result; do not rebuild it by hand.
+
+### Where each fact was verified
+
+- Account derivation, the three kinds of terms, relay rules, the payload, the shares and the relay plan:
+  ported from the Quest app's `packages/core/src/delegation/` (`delegation-account.ts`,
+  `voting-account.ts`, `quest-vote-enforcer.ts`, `delegations.ts`, `publication.ts`, `relay-plan.ts`,
+  `delegate-split.ts`) and held to it by test vectors produced by running the app's own functions
+  (`delegation/test/quest-voice-vectors.json`).
+- Addresses, the collection atom, the publisher and the `has delegation manager` id: the app's
+  `packages/core/deployments/13579.json`.
+- The published shape and the reading rules: the app's `published-delegations.ts` and
+  `carried-voices.ts`; read back from the live testnet graph in December 2026 (real delegations and
+  relays created by the publisher decode and verify with the skill's readers; `delegates to` is term
+  `0x8a53de18114cfd3e03e7550b92afb221ad4dc8a78b98291bfc7653b3ee3e2f08` there, a Thing).
+- Signing and revoking as a signer of the delegation account: a fork of testnet
+  (`delegation/test/e2e-quest-delegation.ts`).
+- What the enforcer refuses (withdrawals, other receivers, non-quest terms): the app's
+  `how-it-works/security` page — not re-verified by this skill.
 
 ## Member nominations
 
@@ -198,6 +285,8 @@ Atlas: `reference/atlas-ontology.md`.
 | Propose a quest, submit an entry, nominate an account | atoms and a triple created | `create` |
 | Vote on entries, support or oppose a proposal or a nomination | a deposit | `positions` |
 | Take back a vote or a stake | a redemption | `positions`, with withdrawals allowed in the limits — say so before placing a vote when they are not |
+| See the voices the member carries; relay them to their delegates; revoke those relays | the agent key as a signer of the member's delegation account (the check itself needs nothing) | none: `operations/quest-delegation.md` |
+| Choose delegates, revoke the member's own delegations, vote with a carried voice | — | not by the agent for now: done in the member's Quest profile |
 | Schedule a quest, set a reward, approve a member | an admin's wallet | not offered: do not attempt it for a non-admin |
 | Say who the admins are | — | not possible from the chain: the app's Members page lists them as "approvers" |
 

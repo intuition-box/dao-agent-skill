@@ -40,6 +40,23 @@ Only then plan the write itself.
 vote, a member nomination, https://quest.dao.intuition.box), read `reference/quest-ontology.md` first: it
 gives the exact claims the app reads and writes, and which ones only count when an admin backs them.
 
+**If a Quest setup exists** (the member set up their agent from a Quest profile), **run the voices check
+once at the start of every interaction**, whatever the member asked:
+`node <skill>/delegation/run.mjs quest-voices --chain testnet` (read-only; `no_ceiling` or
+`quest_not_deployed` → there is nothing to check, say nothing).
+
+- Nothing new (`new` and `outdated` empty) → **say nothing about it.**
+- New voices the member carries → tell them who delegated to them and ask **one** question — through the
+  interactive question tool, or in plain text, one decision per message — whether to relay them to their
+  delegates, naming the delegates. **Never relay without a yes.** A no is remembered
+  (`quest-relay --decline`) and not asked again unless their delegates change.
+- Then continue with what the member asked.
+
+Relaying makes the agent key sign for the member's delegation account: read
+`operations/quest-delegation.md` and the guardrails in `reference/delegation.md` → "The agent key as a
+signer of the delegation account" first. Never call `addSigner`, `removeSigner`, `replaceSigner`,
+`updateThreshold`, `reinitialize` or `execute` on that account, and never upgrade the agent key.
+
 **If it concerns Atlas** (atlas.box: following or trusting an account, interactions, collaborations, a
 member's skills or tools), read `reference/atlas-ontology.md` first: Atlas's predicates are fixed term
 ids, not found by label.
@@ -238,6 +255,7 @@ operations/                       (Path B: writes — run session setup first)
   delegation-setup-b2.md          B2: smart account + delegations + funding from a local page with MetaMask
   delegation-setup-b3.md          B3: user's EOA upgraded (EIP-7702) and delegations signed with OWS
   agent-setup-quest.md            Quest variant of B3: ceiling signed with OWS, day-to-day limits set in the Quest profile (opened by await-link)
+  quest-delegation.md             Quest vote delegation: check the voices the member carries, the signer step, relay them with their yes
   revoke-delegation.md            Revoke delegations (always done by the user)
 
 reference/ (delegated writes)
@@ -479,6 +497,7 @@ To perform a write, open the corresponding operation file and follow its steps e
 | Redeem from multiple vaults | `operations/batch-redeem.md` | No — `value = 0` |
 | Delegate deposit/redemption (receiver ≠ sender) | `operations/approve.md` | No — `value = 0` |
 | Act as the user under a delegation (B2/B3) | `operations/delegated-write.md` | Agent sends `redeemDelegations` with `value = 0`; the TRUST comes from the delegator |
+| Quest: voices the member carries, relaying them | `operations/quest-delegation.md` | No — a relay is a signature; revoking one costs the agent gas |
 | Set up / revoke delegation | `operations/delegation-setup-b2.md`, `operations/delegation-setup-b3.md`, `operations/agent-setup-quest.md` (prompt from a Quest profile), `operations/revoke-delegation.md` | — |
 
 For on-chain reads (costs, existence, vault state, previews), follow `reference/reading-state.md`.

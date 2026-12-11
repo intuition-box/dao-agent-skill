@@ -287,7 +287,24 @@ the `reason` says and what to do:
 | `link_wrong_delegator`, `link_wrong_delegate`, `link_unknown_ceiling`, `link_widens_methods`, `link_bad_caveat`, `link_duplicate_scope`, `ceiling_tampered` | stop: the code tries something a link may not do, or local files were changed; report it, never work around it |
 | `unexpected` (step 4, `lastError`) | the check itself could not run (the RPC did not answer) — ask the member to send the limits again |
 
-## Step 6: invite the member to share what they know about people
+## Step 6: optional — relaying the voices they carry
+
+Once the limits are imported and read back, ask one question:
+
+> Do you also want me to redelegate the voices you carry — the voices other members delegate to you — to
+> your own delegates? I would ask you each time a new one arrives. That needs one more click in your
+> profile.
+> — Yes · Not now
+
+- **Yes** → the signer step: `operations/quest-delegation.md` → step 2 (say what a signer can do before
+  they click "Add my agent as a signer"; it is more than the limits they just set).
+- **Not now** → nothing to do. The check for new carried voices still runs at each interaction
+  (`quest-voices`), and the question comes back only when a voice actually arrives.
+
+On a network where Quest delegation is not deployed (`quest_not_deployed`: mainnet for now), skip this
+step without asking.
+
+## Step 7: invite the member to share what they know about people
 
 Once the limits are imported and you have told the member what you can do for them, invite them — once —
 to say what they know about people of the DAO: who they trust, who they worked with, what someone is good
