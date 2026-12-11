@@ -42,6 +42,11 @@ gives the exact claims the app reads and writes, and which ones only count when 
 member's skills or tools), read `reference/atlas-ontology.md` first: Atlas's predicates are fixed term
 ids, not found by label.
 
+**With a member of the intuition.box DAO, invite them once to share what they know about people** (who
+they trust, who they worked with, what someone is good at): it helps other members choose a delegate
+they can trust. They need not know Atlas. How and when: `reference/atlas-ontology.md` → "Invite the
+member to share what they know about people". Never write such a claim without their explicit yes.
+
 ### Path A: Read-Only Exploration
 
 For searching atoms, browsing triples, analyzing the graph, or discovering positions — no wallet or on-chain setup needed.

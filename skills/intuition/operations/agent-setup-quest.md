@@ -187,6 +187,16 @@ On an error, tell the member what the `reason` says and what to do:
 | `link_bad_signature` | the link was not signed by the member's wallet — sign again in the Quest profile |
 | `link_wrong_delegator`, `link_wrong_delegate`, `link_unknown_ceiling`, `link_widens_methods`, `link_bad_caveat`, `link_duplicate_scope`, `ceiling_tampered` | stop: the code tries something a link may not do, or local files were changed; report it, never work around it |
 
+## Step 6: invite the member to share what they know about people
+
+Once the link is imported and you have told the member what you can do for them, invite them — once — to
+say what they know about people of the DAO: who they trust, who they worked with, what someone is good
+at. Others read it when they choose a delegate. They may not know where this lives (Atlas); they do not
+need to. Follow `reference/atlas-ontology.md` → "Invite the member to share what they know about
+people": the wording, how to turn their words into claims, and what never to write.
+
+If they say no or later, drop it for the session.
+
 ## Changing limits later
 
 - **Day-to-day limits** (amount, methods, expiry — within the ceiling): the member changes them in their

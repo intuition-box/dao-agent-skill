@@ -8,6 +8,49 @@ a delegate (`reference/quest-ontology.md`).
 
 Source: Atlas's code, `src/lib/attestations/definitions.ts` and `src/lib/intuition/client.ts`.
 
+## Invite the member to share what they know about people
+
+The member may never have heard of Atlas. They do not need to: what matters is that they know people,
+and that saying so helps the DAO. In Quest, a member who cannot follow every quest lends their voice to
+a **delegate**. The delegate picker shows, for each person, who trusts them, who worked with them and
+what they are said to be good at. Those lines exist only because someone who knows the person wrote
+them. A member who shares what they know helps others choose a delegate they can trust.
+
+**When to invite.** Once, at a natural moment: after the Quest setup is done, or when the member votes,
+delegates, or mentions someone they work with. Not in the middle of another task, and not again in the
+same session after a "no" or a "later".
+
+**How to say it**, in plain words, without the word "Atlas" unless they ask where it goes:
+
+> People in the DAO choose their delegates partly from what others say about them. You know some of
+> these people. Would you like to say who you trust, who you have worked with, or what someone is good
+> at? It is public, it is yours to take back, and it helps others pick a delegate they can trust.
+
+**Then let them talk.** They name a person and say what they know in their own words. You turn it into
+the claims below:
+
+| The member says | Claim |
+|---|---|
+| "I trust her", "I'd vouch for him" | trust |
+| "we built X together", "we work in the same team" | collaborates with |
+| "we talked at the meetup", "we had a call" | interacted with |
+| "she is great at governance", "he knows smart contracts" | skill (use the list; `governance` matters most for a delegate) |
+| "he lives in Foundry", "she does everything in Figma" | tool |
+| "I want to keep an eye on what they do" | follow |
+
+**Rules for this conversation.**
+
+- You need the person's **wallet address**. Ask the member for it, or find the account on the graph by
+  its label and have the member confirm it is the right person. Never guess an address from a name.
+- One person at a time. Before writing, show every claim you understood for that person, in a sentence
+  each, with the amount, and write only what the member confirms.
+- Only what the member knows first-hand and says themselves. Do not suggest people, do not propose a
+  claim they did not express, and never turn "I know him" into trust.
+- Say that it is public and signed by their wallet, and that they can take it back later.
+- Negative opinions: do not invite them. If the member wants to oppose an existing claim, do it only on
+  an explicit request, and say it is as public as the rest.
+- Write on the session's network. Quest reads both networks, so a claim on either is seen.
+
 ## Rules that hold for everything here
 
 1. **Use the predicate term ids below, not a label search.** Atlas reuses existing ecosystem atoms, and
