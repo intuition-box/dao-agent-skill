@@ -52,7 +52,14 @@ once at the start of every interaction**, whatever the member asked:
   (`quest-relay --decline`) and not asked again unless their delegates change.
 - Then continue with what the member asked.
 
-Relaying makes the agent key sign for the member's delegation account: read
+**If the member tells you who should vote with their voice** ("delegate 1 TRUST per quest: 60 % to
+0xA…, 40 % to 0xB…"), or to change or remove their delegates: `quest-delegate`
+(`operations/quest-delegation.md` → step 5). Act only on their explicit instruction with exact addresses
+and shares; a name ("zet.box", "wieedze.eth") is resolved and the address **shown to the member for
+confirmation** before anything is signed; always `--dry-run` first, read back who gets which share and
+cap, then ask **one** confirmation. **Never invent, suggest or pick a delegate, a share or a total.**
+
+Relaying and delegating make the agent key sign for the member's delegation account: read
 `operations/quest-delegation.md` and the guardrails in `reference/delegation.md` → "The agent key as a
 signer of the delegation account" first. Never call `addSigner`, `removeSigner`, `replaceSigner`,
 `updateThreshold`, `reinitialize` or `execute` on that account, and never upgrade the agent key.
@@ -255,7 +262,7 @@ operations/                       (Path B: writes — run session setup first)
   delegation-setup-b2.md          B2: smart account + delegations + funding from a local page with MetaMask
   delegation-setup-b3.md          B3: user's EOA upgraded (EIP-7702) and delegations signed with OWS
   agent-setup-quest.md            Quest variant of B3: ceiling signed with OWS, day-to-day limits set in the Quest profile (opened by await-link)
-  quest-delegation.md             Quest vote delegation: check the voices the member carries, the signer step, relay them with their yes
+  quest-delegation.md             Quest vote delegation: check the voices the member carries, the signer step, relay them with their yes, set the member's own delegates on their instruction
   revoke-delegation.md            Revoke delegations (always done by the user)
 
 reference/ (delegated writes)
@@ -498,6 +505,7 @@ To perform a write, open the corresponding operation file and follow its steps e
 | Delegate deposit/redemption (receiver ≠ sender) | `operations/approve.md` | No — `value = 0` |
 | Act as the user under a delegation (B2/B3) | `operations/delegated-write.md` | Agent sends `redeemDelegations` with `value = 0`; the TRUST comes from the delegator |
 | Quest: voices the member carries, relaying them | `operations/quest-delegation.md` | No — a relay is a signature; revoking one costs the agent gas |
+| Quest: set, change or remove the member's own delegates (on their instruction) | `operations/quest-delegation.md` → step 5 | No — a delegation is a signature; revoking one costs the agent gas. The delegates' votes are paid from the member's voting account, up to the cap per quest |
 | Set up / revoke delegation | `operations/delegation-setup-b2.md`, `operations/delegation-setup-b3.md`, `operations/agent-setup-quest.md` (prompt from a Quest profile), `operations/revoke-delegation.md` | — |
 
 For on-chain reads (costs, existence, vault state, previews), follow `reference/reading-state.md`.

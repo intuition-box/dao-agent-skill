@@ -25,9 +25,12 @@ export type VoiceState = {
   active: ActiveManager;
   /** Null when two live manager links name the wallet (`active.kind === "ambiguous"`). */
   signer: SignerState | null;
-  /** Why the agent key cannot sign a relay now; null when it can. */
+  /** Why the agent key cannot sign a relay or a delegation now; null when it can. */
   block: { code: string; reason: string } | null;
+  /** The member's live delegations that have not expired: their delegates. */
   delegations: GivenDelegation[];
+  /** Live on chain but past their expiry: no longer a voice, still to revoke when the allocation is replaced. */
+  expired: GivenDelegation[];
   shares: DelegateShare[];
   voices: CarriedVoice[];
   unusable: Extract<PublishedDelegation, { usable: false }>[];
@@ -53,12 +56,14 @@ export async function readVoiceState(net: Network, client: QuestReadClient, wall
   const now = (await client.getBlock({ blockTag: "latest" })).timestamp;
   const [active, carried, published] = await Promise.all([activeManagerOf(ctx, wallet), readCarriedVoices(ctx, client, wallet, now), listPublished(ctx, wallet)]);
   const signer = active.kind === "ambiguous" ? null : await readSignerState(client, { account: active.manager.address, wallet, agent });
-  const delegations = givenDelegations(published, wallet, ctx.config).filter((d) => d.expiresAt === null || now < d.expiresAt);
+  const given = givenDelegations(published, wallet, ctx.config);
+  const valid = (d: GivenDelegation) => d.expiresAt === null || now < d.expiresAt;
+  const delegations = given.filter(valid);
   const shares = currentShares(delegations);
   const relays = liveRelays(published, wallet, ctx.config);
   const plans = new Map<string, RelayChanges<SignedRelay>>();
   for (const voice of carried.voices) plans.set(voice.hash.toLowerCase(), planRelayChanges({ voices: [voice], shares, live: relays }));
-  return { ctx, wallet, agent, active, signer, block: blockOf(active, signer), delegations, shares, voices: carried.voices, unusable: carried.unusable, relays, plans, now };
+  return { ctx, wallet, agent, active, signer, block: blockOf(active, signer), delegations, expired: given.filter((d) => !valid(d)), shares, voices: carried.voices, unusable: carried.unusable, relays, plans, now };
 }
 
 // ───────────────────────────── memory ─────────────────────────────
@@ -128,7 +133,7 @@ export function voiceView(state: VoiceState, voice: CarriedVoice, memory: Voices
   const cannot = otherAccount
     ? { reason: "other_account", detail: `it was delegated to ${voice.leaf.delegate}, an earlier delegation account of the member, not the active one ${account}` }
     : state.shares.length === 0
-      ? { reason: "no_delegates", detail: "the member has no delegate to relay to: they choose delegates in their Quest profile first" }
+      ? { reason: "no_delegates", detail: "the member has no delegate to relay to: they first choose delegates in their Quest profile, or name them to the agent (quest-delegate)" }
       : skipped?.reason === "loop"
         ? { reason: "loop", delegate: skipped.delegate, detail: `it would loop back to ${skipped.delegate}, who is its owner or already in its chain` }
         : skipped?.reason === "zero-cap"

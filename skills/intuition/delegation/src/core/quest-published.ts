@@ -22,10 +22,12 @@ import {
   decodeManagerPublication,
   delegationTerms,
   expiryOf,
+  isLive,
   questConfig,
   verifyManagerChain,
   type ActiveManager,
   type ChainFault,
+  type DelegationEdge,
   type LiveRelay,
   type ManagerLinkReader,
   type ManagerPublication,
@@ -363,6 +365,19 @@ export async function listPublished(ctx: PublishedContext, wallet: Address): Pro
   return Promise.all(rows.filter((r) => r.publication?.from === signer && !isManagerLinkRow(r)).map((r) => assess(ctx, r)));
 }
 
+/**
+ * The graph the cycle check walks, wallet to wallet: one edge per live publication, from the wallet that
+ * hands a voice on (the owner of a delegation, the carrier of a relay) to the delegate. Readable, for this
+ * chain, published by its signer or the Quest publisher, passing `checkManagerPublication`, not disabled;
+ * chains are not rebuilt. Reads every publication. (Quest: `delegationLinksThroughManager`, `delegationEdgesThroughManager`.)
+ */
+export async function delegationEdges(ctx: PublishedContext): Promise<DelegationEdge[]> {
+  const rows = (await readRows(ctx, {})).filter((r) => !isManagerLinkRow(r));
+  const trusted = (await Promise.all(rows.map((r) => trustedPublication(ctx, r)))).filter((p): p is ManagerPublication => p !== null);
+  const live = await Promise.all(trusted.map((p) => isLive(ctx.client, p.delegation.hash)));
+  return trusted.filter((_, i) => live[i]).map((p) => ({ from: p.from, to: p.to }));
+}
+
 // ───────────────────────────── voices carried, delegations given, relays signed ─────────────────────────────
 // Quest: carried-voices.ts (`readCarriedVoicesThroughManager`, `liveRelaysThroughManager`), apps/web use-my-delegations.ts (`readGiven`).
 
@@ -439,7 +454,7 @@ export function liveRelays(published: readonly PublishedDelegation[], wallet: Ad
 }
 
 /** A delegation the wallet gave: its own voice handed to a delegate's wallet. */
-export type GivenDelegation = { hash: Hex; delegate: Address; domainId: Hex; cap: bigint; expiresAt: bigint | null; publishedAt: string; tripleId: Hex };
+export type GivenDelegation = { hash: Hex; delegate: Address; domainId: Hex; cap: bigint; expiresAt: bigint | null; publishedAt: string; tripleId: Hex; /** The signed delegation: what its revocation disables. */ delegation: SignedDelegation };
 
 /** The wallet's live delegations, verified on chain (a revoked one fails verification and is left out). */
 export function givenDelegations(published: readonly PublishedDelegation[], wallet: Address, config: QuestConfig): GivenDelegation[] {
@@ -450,6 +465,6 @@ export function givenDelegations(published: readonly PublishedDelegation[], wall
     const terms = delegationTerms(delegation, config);
     if (!terms || seen.has(delegation.hash.toLowerCase())) return [];
     seen.add(delegation.hash.toLowerCase());
-    return [{ hash: delegation.hash, delegate: p.delegate, domainId: terms.domainId, cap: terms.capPerQuest, expiresAt: expiryOf(delegation), publishedAt: p.publishedAt, tripleId: p.tripleId }];
+    return [{ hash: delegation.hash, delegate: p.delegate, domainId: terms.domainId, cap: terms.capPerQuest, expiresAt: expiryOf(delegation), publishedAt: p.publishedAt, tripleId: p.tripleId, delegation }];
   });
 }

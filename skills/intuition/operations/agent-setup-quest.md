@@ -287,7 +287,7 @@ the `reason` says and what to do:
 | `link_wrong_delegator`, `link_wrong_delegate`, `link_unknown_ceiling`, `link_widens_methods`, `link_bad_caveat`, `link_duplicate_scope`, `ceiling_tampered` | stop: the code tries something a link may not do, or local files were changed; report it, never work around it |
 | `unexpected` (step 4, `lastError`) | the check itself could not run (the RPC did not answer) — ask the member to send the limits again |
 
-## Step 6: optional — relaying the voices they carry
+## Step 6: optional — relaying the voices they carry, setting their delegates
 
 Once the limits are imported and read back, ask one question:
 
@@ -300,6 +300,10 @@ Once the limits are imported and read back, ask one question:
   they click "Add my agent as a signer"; it is more than the limits they just set).
 - **Not now** → nothing to do. The check for new carried voices still runs at each interaction
   (`quest-voices`), and the question comes back only when a voice actually arrives.
+
+The same signer step lets the member tell you who votes with their own voice ("delegate 1 TRUST per
+quest: 60 % to 0xA…, 40 % to 0xB…"): `operations/quest-delegation.md` → step 5. Do not offer delegates
+and do not ask them to choose now; it is there when they ask.
 
 On a network where Quest delegation is not deployed (`quest_not_deployed`: mainnet for now), skip this
 step without asking.

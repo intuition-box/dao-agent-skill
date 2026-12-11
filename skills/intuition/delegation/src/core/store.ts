@@ -15,6 +15,8 @@
  *       were seen, and what the member answered about relaying each)
  *   $INTUITION_HOME/delegations/<chainId>/<account>/quest-relays.json          (Quest: the relays this agent signed for the
  *       member's delegation account)
+ *   $INTUITION_HOME/delegations/<chainId>/<account>/quest-own-delegations.json (Quest: the delegations of the member's own
+ *       voice this agent signed for their delegation account)
  *   $INTUITION_HOME/agent.json                                        (agent OWS wallet name)
  * A signed delegation is a bearer credential only for its `delegate` (the agent), and holds no key.
  */
@@ -368,6 +370,47 @@ export function saveRelay(chainId: number, account: Address, r: RelayRecord): st
   const file = loadRelays(chainId, account);
   file.relays[r.hash.toLowerCase()] = r;
   const p = relaysPath(chainId, account);
+  writePrivateAtomic(p, file);
+  return p;
+}
+
+/**
+ * A delegation of the member's own voice this agent signed as a signer of their delegation account
+ * (`quest-delegate`). `signed`: not published yet (published on the next run, never signed twice);
+ * `published` (kept so that a run right after, before the indexer shows it, does not sign it again);
+ * `revoked` (disabled on chain).
+ */
+export type OwnDelegationRecord = {
+  hash: Hex;
+  /** The delegate's wallet (the published triple's object) and the delegation account the delegation names. */
+  to: Address;
+  toManager: Address;
+  capWei: string;
+  domainId: Hex;
+  delegation: DelegationJson;
+  signedAt: string;
+  state: "signed" | "published" | "revoked";
+  publishedAt?: string;
+  tripleId?: Hex;
+  publishTxs?: Hex[];
+  revokedAt?: string;
+  revokeTx?: Hex;
+};
+
+export type OwnDelegationsFile = { version: 1; delegations: Record<string, OwnDelegationRecord> };
+
+const ownDelegationsPath = (chainId: number, account: Address) => join(dirFor(chainId, account), "quest-own-delegations.json");
+
+export const loadOwnDelegations = (chainId: number, account: Address): OwnDelegationsFile => {
+  const m = readJson<OwnDelegationsFile>(ownDelegationsPath(chainId, account));
+  return m && m.version === 1 && m.delegations && typeof m.delegations === "object" ? m : { version: 1, delegations: {} };
+};
+
+export function saveOwnDelegation(chainId: number, account: Address, r: OwnDelegationRecord): string {
+  mkdirSync(dirFor(chainId, account), { recursive: true, mode: 0o700 });
+  const file = loadOwnDelegations(chainId, account);
+  file.delegations[r.hash.toLowerCase()] = r;
+  const p = ownDelegationsPath(chainId, account);
   writePrivateAtomic(p, file);
   return p;
 }

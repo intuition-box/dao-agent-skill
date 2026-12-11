@@ -6,13 +6,17 @@
  *  - reads the signer state;
  *  - signs a relay (off-chain: one 65-byte ECDSA signature over the DelegationManager EIP-712 digest, which
  *    the account accepts through ERC-1271) and has it published;
- *  - revokes a relay: a user operation of the account calling `disableDelegation(relay)`, signed by the
- *    agent key and sent by the agent key through `EntryPoint.handleOps` (no bundler on Intuition).
+ *  - signs a delegation of the member's own voice to a delegate the member named (off-chain, the same way),
+ *    after `assertAllowedOwnDelegation`, and has it published;
+ *  - revokes a relay, or one of the member's own delegations the member asked to replace or remove: a user
+ *    operation of the account calling `disableDelegation(…)`, signed by the agent key and sent by the agent
+ *    key through `EntryPoint.handleOps` (no bundler on Intuition).
  *
  * The account's callData goes through `assertAllowedAccountCall` before anything is signed: the only call
- * the skill ever signs for the account is `disableDelegation` of a relay of someone else's voice. Never
- * `addSigner`, `removeSigner`, `replaceSigner`, `updateThreshold`, `reinitialize`, `execute`, an upgrade —
- * a signer of a 1-of-N account could, which is why the skill cannot.
+ * the skill ever signs for the account is `disableDelegation` — of a relay of someone else's voice, or of an
+ * own delegation whose hash the caller listed. Never `addSigner`, `removeSigner`, `replaceSigner`,
+ * `updateThreshold`, `reinitialize`, `execute`, an upgrade — a signer of a 1-of-N account could, which is
+ * why the skill cannot.
  *
  * Ports of the Quest app: `user-operation.ts` (`buildUserOp`, `signUserOpWithWallet`, `buildHandleOpsCall`,
  * `userOpHash`, `userOpOutcome`), `revocation.ts` (`revokeDelegation`, `preflightRevocation`),
@@ -33,6 +37,7 @@ import {
   recoverAddress,
   size,
   toHex,
+  zeroAddress,
   type Address,
   type Hex,
   type Log,
@@ -43,7 +48,7 @@ import { errorMessage } from "./client.js";
 import { delegationDigest, delegationHash, delegationTypedDataJson, type Delegation } from "./delegation.js";
 import { explainRevert } from "./errors.js";
 import { FRAMEWORK, type Network } from "./networks.js";
-import { accountAccepts, delegationTerms, encodeManagerPublication, type ManagerPublication, type QuestConfig, type SignedDelegation } from "./quest-voice.js";
+import { ANY_DELEGATE, LINKED_TERMS_LENGTH, accountAccepts, decodeEnforcerTerms, delegationTerms, encodeLinkedTerms, encodeManagerPublication, type ManagerPublication, type QuestConfig, type SignedDelegation } from "./quest-voice.js";
 import { QuestError } from "./quest.js";
 
 const refuse = (code: string, message: string): never => {
@@ -133,14 +138,27 @@ const KNOWN_REFUSED = parseAbi([
 
 export const disableRelayCallData = (relay: Delegation): Hex => encodeFunctionData({ abi: accountDisableAbi, functionName: "disableDelegation", args: [relay] });
 
+export type AccountCallContext = {
+  account: Address;
+  wallet: Address;
+  config: QuestConfig;
+  /**
+   * Hashes of the member's own delegations this run may revoke: the live ones the allocation the member
+   * asked for replaces or removes. Absent or empty: no own delegation is revoked.
+   */
+  ownRevocations?: readonly Hex[];
+};
+
 /**
  * The gate every callData passes before the agent key signs a user operation of the delegation account.
- * Allowed: exactly `disableDelegation(d)` where `d` is a relay the account gave (delegator = the account,
- * a parent as authority, Quest terms naming **another** wallet than the member's — the member's own
- * delegations are theirs to revoke, from their profile). Anything else throws `call_not_allowed`.
+ * Allowed: exactly `disableDelegation(d)` where `d` is given by the account (delegator = the account, a
+ * parent as authority, Quest terms) and is either
+ *  - a relay: its terms name **another** wallet than the member's; or
+ *  - one of the member's own delegations, only when its hash is in `ctx.ownRevocations`.
+ * Anything else throws `call_not_allowed`.
  */
-export function assertAllowedAccountCall(callData: Hex, ctx: { account: Address; wallet: Address; config: QuestConfig }): { relay: Delegation; hash: Hex } {
-  const no = (why: string) => refuse("call_not_allowed", `refused to sign a call of the delegation account: ${why}. The skill only ever signs the revocation of a relay`);
+export function assertAllowedAccountCall(callData: Hex, ctx: AccountCallContext): { relay: Delegation; hash: Hex; own: boolean } {
+  const no = (why: string) => refuse("call_not_allowed", `refused to sign a call of the delegation account: ${why}. The skill only ever signs the revocation of a relay, or of an own delegation the member asked to replace or remove`);
   if (!isHex(callData) || size(callData) < 4) return no("it is not a function call");
   let decoded: ReturnType<typeof decodeFunctionData<typeof accountDisableAbi>>;
   try {
@@ -156,11 +174,59 @@ export function assertAllowedAccountCall(callData: Hex, ctx: { account: Address;
   // Nothing may ride along: the bytes signed are exactly the canonical encoding of this one call.
   if (disableRelayCallData(relay).toLowerCase() !== callData.toLowerCase()) return no("the call data is not the plain encoding of disableDelegation");
   if (!isAddressEqual(relay.delegator, ctx.account)) return no(`the delegation is not given by this account (${relay.delegator})`);
-  if (relay.authority.toLowerCase() === FRAMEWORK.rootAuthority.toLowerCase()) return no("it is a root delegation, not a relay");
+  if (relay.authority.toLowerCase() === FRAMEWORK.rootAuthority.toLowerCase()) return no("it is a root delegation, not a relay or a delegation of the member's voice");
   const terms = delegationTerms(relay, ctx.config);
   if (!terms) return no("it carries no Quest terms");
-  if (isAddressEqual(terms.wallet, ctx.wallet)) return no("it is the member's own delegation, not a relay of a voice they carry — they revoke it from their Quest profile");
-  return { relay, hash: delegationHash(relay) };
+  const hash = delegationHash(relay);
+  const own = isAddressEqual(terms.wallet, ctx.wallet);
+  if (own && !(ctx.ownRevocations ?? []).some((h) => h.toLowerCase() === hash.toLowerCase())) return no("it is the member's own delegation and not one this command was asked to replace or remove (quest-delegate revokes those, on the member's instruction)");
+  return { relay, hash, own };
+}
+
+// ───────────────────────────── the only own delegations the skill signs ─────────────────────────────
+
+/** One delegation the member asked for, as it must come out: the delegate's delegation account, its link, the cap. */
+export type AllowedOwnDelegation = { delegateManager: Address; delegateLink: Hex; cap: bigint };
+
+export type OwnDelegationContext = {
+  /** The member's active delegation account: the delegator. */
+  account: Address;
+  wallet: Address;
+  config: QuestConfig;
+  /** Hash of the member's live manager link: the only authority an own delegation stands on. */
+  managerLink: Hex;
+  /** What the member asked for, resolved: nothing else is signed. */
+  allowed: readonly AllowedOwnDelegation[];
+  /** Addresses a voice is never delegated to: the member's wallet and accounts, the agent key and its account. */
+  refused: readonly Address[];
+};
+
+/**
+ * The gate every own delegation passes before the agent key signs it. Allowed: an unsigned delegation from
+ * the member's delegation account, standing on the member's live manager link, carrying exactly one caveat
+ * — the `QuestVoteEnforcer` with 160-byte terms naming the member's wallet, the domain "every quest", no
+ * manager — and whose delegate, delegate link and cap are exactly one entry of `ctx.allowed`. No expiry,
+ * no other enforcer, no other domain, never the zero address, ANY_DELEGATE or one of `ctx.refused`.
+ * Anything else throws `delegation_not_allowed`.
+ */
+export function assertAllowedOwnDelegation(d: Delegation, ctx: OwnDelegationContext): { hash: Hex; cap: bigint; delegateManager: Address } {
+  const no = (why: string) => refuse("delegation_not_allowed", `refused to sign a delegation for the delegation account: ${why}. The skill only signs the member's own voice to the delegates the member named, at the caps asked`);
+  if (d.signature !== "0x") return no("it is already signed");
+  if (!isAddressEqual(d.delegator, ctx.account)) return no(`it is not given by the member's delegation account (${d.delegator})`);
+  if (d.authority.toLowerCase() === FRAMEWORK.rootAuthority.toLowerCase() || d.authority.toLowerCase() !== ctx.managerLink.toLowerCase()) return no("it does not stand on the member's live manager link");
+  const [caveat, ...extra] = d.caveats;
+  if (!caveat || extra.length > 0 || !isAddressEqual(caveat.enforcer, ctx.config.enforcer) || caveat.args !== "0x") return no("its caveats are not the one QuestVoteEnforcer caveat");
+  const terms = size(caveat.terms) === LINKED_TERMS_LENGTH ? decodeEnforcerTerms(caveat.terms) : null;
+  if (terms?.kind !== "linked" || !isAddressEqual(terms.manager, zeroAddress)) return no("its terms are not a delegation's");
+  if (caveat.terms.toLowerCase() !== encodeLinkedTerms(terms).toLowerCase()) return no("its terms are not canonically encoded");
+  if (!isAddressEqual(terms.wallet, ctx.wallet)) return no(`its terms name another wallet (${terms.wallet}): that is a relay, not the member's own voice`);
+  if (terms.domainId.toLowerCase() !== ctx.config.collectionId.toLowerCase()) return no("its domain is not \"every quest\"");
+  if (terms.capPerQuest <= 0n) return no("its cap per quest is not above zero");
+  if (isAddressEqual(d.delegate, zeroAddress) || isAddressEqual(d.delegate, ANY_DELEGATE)) return no("it names no delegate");
+  if (isAddressEqual(d.delegate, ctx.account) || isAddressEqual(d.delegate, ctx.wallet) || ctx.refused.some((a) => isAddressEqual(a, d.delegate))) return no(`${d.delegate} is the member's own wallet or account, or the agent's`);
+  const asked = ctx.allowed.some((a) => isAddressEqual(a.delegateManager, d.delegate) && a.delegateLink.toLowerCase() === terms.delegateLink.toLowerCase() && a.cap === terms.capPerQuest);
+  if (!asked) return no(`${d.delegate} at this cap is not what the member asked for`);
+  return { hash: delegationHash(d), cap: terms.capPerQuest, delegateManager: getAddress(d.delegate) };
 }
 
 // ───────────────────────────── signing a relay ─────────────────────────────
@@ -168,23 +234,35 @@ export function assertAllowedAccountCall(callData: Hex, ctx: { account: Address;
 /** Signs an EIP-712 document with the agent key (OWS) — injected so that tests can stand in for the vault. */
 export type AgentSign = (typedDataJson: string) => { signature: Hex; address: Address };
 
+/** The agent key signs `d` for its delegator account; every check the DelegationManager will make is made before it is returned. */
+async function signForAccount(client: Pick<PublicClient, "readContract">, net: Network, d: Delegation, sign: AgentSign, word: "relay" | "delegation"): Promise<SignedDelegation> {
+  if (d.signature !== "0x") refuse(`${word}_already_signed`, `this ${word} is already signed`);
+  const hash = delegationHash(d);
+  const onChain = await client.readContract({ address: FRAMEWORK.delegationManager, abi: delegationManagerAbi, functionName: "getDelegationHash", args: [d] });
+  if (onChain.toLowerCase() !== hash.toLowerCase()) refuse(`${word}_hash_mismatch`, "local struct hash differs from DelegationManager.getDelegationHash — nothing was signed");
+  const { signature, address } = sign(delegationTypedDataJson(d, net.chainId));
+  const signer = await recoverAddress({ hash: delegationDigest(d, net.chainId), signature }).catch(() => null);
+  if (!signer || !isAddressEqual(signer, address)) refuse(`${word}_bad_signature`, "the signature does not recover to the agent's wallet");
+  const signed: SignedDelegation = { ...d, signature, hash };
+  if (!(await accountAccepts(client, signed, net.chainId))) refuse(`${word}_signature_refused`, `the delegation account ${d.delegator} does not accept the agent's signature (is the agent key still one of its signers?) — nothing was published`);
+  return signed;
+}
+
 /**
  * The agent key signs `relay` for its delegator (the member's delegation account), then the signature is
  * checked the way the DelegationManager will: recovered locally to the agent's address, the struct hash
  * compared with `DelegationManager.getDelegationHash`, and the account asked through ERC-1271 (`eth_call`).
  * Throws before returning anything unverified.
  */
-export async function signRelay(client: Pick<PublicClient, "readContract">, net: Network, relay: Delegation, sign: AgentSign): Promise<SignedDelegation> {
-  if (relay.signature !== "0x") refuse("relay_already_signed", "this relay is already signed");
-  const hash = delegationHash(relay);
-  const onChain = await client.readContract({ address: FRAMEWORK.delegationManager, abi: delegationManagerAbi, functionName: "getDelegationHash", args: [relay] });
-  if (onChain.toLowerCase() !== hash.toLowerCase()) refuse("relay_hash_mismatch", "local struct hash differs from DelegationManager.getDelegationHash — nothing was signed");
-  const { signature, address } = sign(delegationTypedDataJson(relay, net.chainId));
-  const signer = await recoverAddress({ hash: delegationDigest(relay, net.chainId), signature }).catch(() => null);
-  if (!signer || !isAddressEqual(signer, address)) refuse("relay_bad_signature", "the signature does not recover to the agent's wallet");
-  const signed: SignedDelegation = { ...relay, signature, hash };
-  if (!(await accountAccepts(client, signed, net.chainId))) refuse("relay_signature_refused", `the delegation account ${relay.delegator} does not accept the agent's signature (is the agent key still one of its signers?) — nothing was published`);
-  return signed;
+export const signRelay = (client: Pick<PublicClient, "readContract">, net: Network, relay: Delegation, sign: AgentSign): Promise<SignedDelegation> => signForAccount(client, net, relay, sign, "relay");
+
+/**
+ * The agent key signs a delegation of the member's own voice — only one `assertAllowedOwnDelegation` lets
+ * through — with the same checks as a relay (Quest: `signDelegationWithKey`, the browser key's signature).
+ */
+export async function signOwnDelegation(client: Pick<PublicClient, "readContract">, net: Network, d: Delegation, ctx: OwnDelegationContext, sign: AgentSign): Promise<SignedDelegation> {
+  assertAllowedOwnDelegation(d, ctx);
+  return signForAccount(client, net, d, sign, "delegation");
 }
 
 // ───────────────────────────── user operations ─────────────────────────────
@@ -305,18 +383,20 @@ export function userOpOutcome(logs: readonly Pick<Log, "address" | "data" | "top
 export type AgentSend = (call: { to: Address; data: Hex; value: bigint; gas: bigint }) => Promise<{ hash: Hex; status: "success" | "reverted"; logs: readonly Pick<Log, "address" | "data" | "topics">[] }>;
 
 /**
- * The member's delegation account revokes a relay it gave: its user operation calls
- * `disableDelegation(relay)`, the agent key signs it and sends `handleOps`. Simulated from the account first;
- * a refusal comes back with its reason before anything is signed. Only that relay stops, with what hangs
- * below it; the member still carries the voice.
+ * The member's delegation account revokes a relay it gave — or, when its hash is in `ownRevocations`, one of
+ * the member's own delegations (Quest: `revokeDelegation`, the same user operation for both): its user
+ * operation calls `disableDelegation(relay)`, the agent key signs it and sends `handleOps`. Simulated from
+ * the account first; a refusal comes back with its reason before anything is signed. Only that delegation
+ * stops, with what hangs below it.
  */
 export async function revokeRelay(
   client: Pick<PublicClient, "readContract" | "call">,
   net: Network,
-  { account, wallet, config, relay, sign, send }: { account: Address; wallet: Address; config: QuestConfig; relay: Delegation; sign: AgentSign; send: AgentSend },
+  { account, wallet, config, relay, sign, send, ownRevocations }: AccountCallContext & { relay: Delegation; sign: AgentSign; send: AgentSend },
 ): Promise<{ ok: true; hash: Hex; relayHash: Hex } | { ok: false; reason: string; hash?: Hex }> {
   const callData = disableRelayCallData(relay);
-  const { hash: relayHash } = assertAllowedAccountCall(callData, { account, wallet, config });
+  const gate: AccountCallContext = { account, wallet, config, ownRevocations };
+  const { hash: relayHash } = assertAllowedAccountCall(callData, gate);
   // What the account will do, simulated from it: the DelegationManager refuses a relay already disabled or not the account's.
   try {
     await client.call({ account, to: FRAMEWORK.delegationManager, data: encodeFunctionData({ abi: delegationManagerAbi, functionName: "disableDelegation", args: [relay] }), value: 0n });
@@ -325,7 +405,7 @@ export async function revokeRelay(
   }
   const op = await buildUserOp(client, { sender: account, callData, callGasLimit: DISABLE_CALL_GAS });
   // The gate again on the operation actually signed, then the digest checked against the account's own.
-  assertAllowedAccountCall(op.callData, { account, wallet, config });
+  assertAllowedAccountCall(op.callData, gate);
   const digest = userOpDigest(op, net.chainId);
   const onChain = await client.readContract({ address: account, abi: multiSigAbi, functionName: "getPackedUserOperationTypedDataHash", args: [op] });
   if (onChain.toLowerCase() !== digest.toLowerCase()) refuse("userop_digest_mismatch", "the local user operation digest differs from the account's own — nothing was signed");

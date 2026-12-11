@@ -204,7 +204,7 @@ export const encodeLinkedTerms = (t: BaseTerms & { delegateLink: Hex }): Hex =>
 export const encodeManagerLinkTerms = (t: BaseTerms & { manager: Address }): Hex => encodeAbiParameters(MANAGER_TERMS_ABI, [t.wallet, t.domainId, t.capPerQuest, t.manager]);
 
 // ───────────────────────────── delegations and relays ─────────────────────────────
-// Quest: delegations.ts (`delegationTerms`, `expiryOf`, `expiryCaveat`, `buildRelay`), vote.ts (`chainCap`).
+// Quest: delegations.ts (`delegationTerms`, `expiryOf`, `expiryCaveat`, `buildDelegation`, `buildRelay`), vote.ts (`chainCap`).
 
 /** The framework's ANY_DELEGATE: whoever holds the signature could redeem. Never a Quest delegate. */
 export const ANY_DELEGATE: Address = "0x0000000000000000000000000000000000000a11";
@@ -288,6 +288,47 @@ export function buildRelay(p: RelayParams): Delegation {
   const caveats: Caveat[] = [{ enforcer: config.enforcer, terms: encodeLinkedTerms({ wallet: terms.wallet, domainId, capPerQuest: cap, delegateLink: p.delegateLink ?? zeroHash }), args: "0x" }];
   if (p.expiresAt !== undefined) caveats.push({ enforcer: FRAMEWORK.enforcers.timestamp, terms: encodePacked(["uint128", "uint128"], [0n, p.expiresAt]), args: "0x" });
   return { delegate: next, delegator: carrier, authority: delegationHash(parent), caveats, salt: p.salt ?? randomSalt(), signature: "0x" };
+}
+
+export type OwnDelegationParams = {
+  config: QuestConfig;
+  /** The owner's live manager link: its delegation account is the delegator, its hash the authority. */
+  managerLink: Delegation;
+  /** The delegate's active delegation account. */
+  delegateManager: Address;
+  /** Hash of the delegate's live manager link; null while it has not onboarded. */
+  delegateLink: Hex | null;
+  /** The collection (every quest) or one quest's atom. */
+  domainId: Hex;
+  /** The most TRUST, in wei, one vote through it deposits on a quest. */
+  capPerQuest: bigint;
+  /** Unix seconds; no expiry by default (the profile sets none). */
+  expiresAt?: bigint;
+  /** A fresh random salt by default. */
+  salt?: bigint;
+};
+
+/**
+ * The unsigned delegation of the owner's own voice (Quest: delegations.ts `buildDelegation`, the delegation
+ * account overload): from the owner's delegation account to the delegate's active one, the owner's manager
+ * link's hash as `authority`, `[QuestVoteEnforcer]` with the 160-byte terms (owner's wallet, domain, cap, no
+ * manager, the delegate's link) and, only with an expiry, `TimestampEnforcer(0, expiresAt)`. Throws with the
+ * app's messages on a delegation it would not build.
+ */
+export function buildDelegation(p: OwnDelegationParams): Delegation {
+  const { config, managerLink, delegateManager } = p;
+  if (p.capPerQuest <= 0n) throw new Error("A delegation’s cap per quest is above zero");
+  const caveat = managerLink.caveats.find((c) => isAddressEqual(c.enforcer, config.enforcer));
+  const link = caveat ? decodeEnforcerTerms(caveat.terms) : null;
+  if (link?.kind !== "manager-link" || !isAddressEqual(managerLink.delegate, link.manager)) throw new Error("A delegation hangs below its owner’s manager link");
+  assertDelegate(delegateManager, [link.manager, link.wallet, managerLink.delegator]);
+  if (isAddressEqual(link.wallet, zeroAddress)) throw new Error("A Quest delegation names its owner’s wallet");
+  if (sameHex(p.domainId, zeroHash)) throw new Error("A Quest delegation names a domain atom");
+  if (p.expiresAt !== undefined && (p.expiresAt <= 0n || p.expiresAt > MAX_TIMESTAMP)) throw new Error(`Not an expiry TimestampEnforcer takes: ${p.expiresAt}`);
+
+  const caveats: Caveat[] = [{ enforcer: config.enforcer, terms: encodeLinkedTerms({ wallet: link.wallet, domainId: p.domainId, capPerQuest: p.capPerQuest, delegateLink: p.delegateLink ?? zeroHash }), args: "0x" }];
+  if (p.expiresAt !== undefined) caveats.push({ enforcer: FRAMEWORK.enforcers.timestamp, terms: encodePacked(["uint128", "uint128"], [0n, p.expiresAt]), args: "0x" });
+  return { delegate: delegateManager, delegator: link.manager, authority: delegationHash(managerLink), caveats, salt: p.salt ?? randomSalt(), signature: "0x" };
 }
 
 // ───────────────────────────── shares and the relay plan ─────────────────────────────
@@ -393,6 +434,90 @@ export function planRelayChanges<R extends LiveRelay>({ voices, shares, live }: 
   }
   const revoke = live.filter((r) => planned.has(lower(r.parent)) && !kept.has(lower(r.hash)));
   return { kind: "ok", revoke, sign, skipped };
+}
+
+// ───────────────────────────── the member's own delegates ─────────────────────────────
+// Quest: delegate-split.ts (`planDelegateChanges`), cycles.ts (`findCycle`).
+
+/** A delegation the owner gave, live on chain. */
+export type CurrentDelegation = { hash: Hex; delegate: Address; domainId: Hex; cap: bigint };
+/** One delegate as edited: its share, its domain, and the live delegation it started from, if any. */
+export type DelegateRow = { delegate: Address; percent: number; domainId: Hex; current?: Hex };
+export type DelegateToSign = { delegate: Address; domainId: Hex; cap: bigint };
+export type DelegateChanges<T extends CurrentDelegation = CurrentDelegation> = { kind: "ok"; revoke: T[]; sign: DelegateToSign[] } | { kind: "invalid"; reason: string };
+
+/**
+ * What saving the edited delegates does: revoke every live delegation removed or changed (cap or domain),
+ * sign every new or changed one. A row is left alone when its domain is its live delegation's and it gives
+ * that cap exactly, or shows the share the page derives from the live caps at the total they sum to.
+ * Invalid, in the app's words: no total, a share of 0, shares not summing to 100, a delegate listed twice
+ * for the same quests, a cap rounding to 0.
+ */
+export function planDelegateChanges<T extends CurrentDelegation>({ total, rows, current }: { total: bigint; rows: readonly DelegateRow[]; current: readonly T[] }): DelegateChanges<T> {
+  if (rows.length > 0) {
+    if (total <= 0n) return { kind: "invalid", reason: "Set a total per quest above 0." };
+    const zero = rows.find((r) => bps(r.percent) <= 0);
+    if (zero) return { kind: "invalid", reason: `Give ${zero.delegate} a share above 0 %, or remove it.` };
+    const sum = rows.reduce((s, r) => s + bps(r.percent), 0);
+    if (sum !== FULL) return { kind: "invalid", reason: `The shares add up to ${sum / 100} %: make them 100 %.` };
+    const seen = new Set<string>();
+    for (const r of rows) {
+      const key = `${getAddress(r.delegate)}:${lower(r.domainId)}`;
+      if (seen.has(key)) return { kind: "invalid", reason: `${r.delegate} is listed twice for the same quests.` };
+      seen.add(key);
+    }
+  }
+  const byHash = new Map(current.map((c) => [lower(c.hash), c]));
+  // what the page shows for the live delegations (`sharesOfCaps`), at the total they sum to
+  const shown = new Map(sharesOfCaps(current.map((c) => c.cap)).map((share, i) => [lower(current[i]!.hash), bps(share)]));
+  const liveTotal = current.reduce((sum, c) => sum + c.cap, 0n);
+  const kept = new Set<string>();
+  const sign: DelegateToSign[] = [];
+  for (const row of rows) {
+    const live = row.current ? byHash.get(lower(row.current)) : undefined;
+    const unchanged = live && sameHex(live.domainId, row.domainId) && (capOf(total, row.percent) === live.cap || (total === liveTotal && shown.get(lower(live.hash)) === bps(row.percent)));
+    if (live && unchanged) {
+      kept.add(lower(live.hash));
+      continue;
+    }
+    const cap = capOf(total, row.percent);
+    if (cap === 0n) return { kind: "invalid", reason: `The cap of ${row.delegate} rounds to 0: raise the total or its share.` };
+    sign.push({ delegate: row.delegate, domainId: row.domainId, cap });
+  }
+  const revoke = current.filter((c) => !kept.has(lower(c.hash)));
+  return { kind: "ok", revoke, sign };
+}
+
+/** One published live link, wallet to wallet: from the wallet that hands a voice on to the delegate's. */
+export type DelegationEdge = { from: Address; to: Address };
+export type CycleCheck = { cycle: false } | { cycle: true; path: Address[] };
+
+/** Whether `proposed` would close a cycle over `edges`, and the shortest one as a path from the delegator back to itself. */
+export function findCycle(edges: readonly DelegationEdge[], proposed: DelegationEdge): CycleCheck {
+  const from = getAddress(proposed.from);
+  const to = getAddress(proposed.to);
+  if (from === to) return { cycle: true, path: [from, to] };
+  const next = new Map<Address, Address[]>();
+  for (const edge of edges) {
+    const source = getAddress(edge.from);
+    next.set(source, [...(next.get(source) ?? []), getAddress(edge.to)]);
+  }
+  const cameFrom = new Map<Address, Address | null>([[to, null]]);
+  const queue: Address[] = [to];
+  for (let head = 0; head < queue.length; head++) {
+    const wallet = queue[head]!;
+    for (const target of next.get(wallet) ?? []) {
+      if (cameFrom.has(target)) continue;
+      cameFrom.set(target, wallet);
+      if (target === from) {
+        const back: Address[] = [];
+        for (let step: Address | null = from; step; step = cameFrom.get(step) ?? null) back.unshift(step);
+        return { cycle: true, path: [from, ...back] };
+      }
+      queue.push(target);
+    }
+  }
+  return { cycle: false };
 }
 
 // ───────────────────────────── the published payload ─────────────────────────────

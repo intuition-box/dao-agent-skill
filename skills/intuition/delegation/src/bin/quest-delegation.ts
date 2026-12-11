@@ -66,12 +66,12 @@ main(async () => {
         walletIsSigner: state.walletIsSigner,
         agentIsSigner: state.agentIsSigner,
       },
-      /** The agent key can sign relays for the member (and revoke them) right now. */
+      /** The agent key can sign for the member's delegation account right now: relays, and their own delegations when they ask. */
       canRelay: block === null,
       ...(block ? { blockedBy: block.code, reason: block.reason } : {}),
       next:
         block === null
-          ? "the agent key signs for the member's delegation account: check the voices they carry (quest-voices) and relay with their yes (quest-relay) — operations/quest-delegation.md"
+          ? "the agent key signs for the member's delegation account: check the voices they carry (quest-voices) and relay with their yes (quest-relay); set their own delegates only when they say exactly who and how much (quest-delegate) — operations/quest-delegation.md"
           : block.code === "signer_required"
             ? signerStep(site.questUrl, agent)
             : block.code === "agent_key_has_code" || block.code === "delegation_account_not_genuine"

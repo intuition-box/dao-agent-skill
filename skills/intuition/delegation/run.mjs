@@ -30,6 +30,7 @@ const COMMANDS = {
   "quest-delegation": ["src/bin/quest-delegation.ts"],
   "quest-voices": ["src/bin/quest-voices.ts"],
   "quest-relay": ["src/bin/quest-relay.ts"],
+  "quest-delegate": ["src/bin/quest-delegate.ts"],
   caps: ["src/bin/caps.ts"],
   "setup-server": ["src/bin/setup-server.ts"],
   status: ["src/bin/status.ts"],

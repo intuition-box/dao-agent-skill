@@ -9,7 +9,8 @@
  *
  * A voice is relayed the way "Pass on to my delegates" does it in the Quest profile: to ALL the member's
  * delegates, each at their share of the voice's cap; relays of that voice that no longer match are revoked.
- * There is no `--to`: a relay to one chosen delegate, or at another cap, is not what the profile would keep.
+ * There is no `--to`: a relay to one chosen delegate, or at another cap, is not what the profile would keep
+ * (the member's delegates themselves are set in their profile, or with `quest-delegate`).
  *
  * The agent key signs each relay for the member's delegation account (it must be one of its signers), the
  * signature is checked against the account, then the Quest publisher pins and publishes it. `--dry-run`
@@ -42,7 +43,7 @@ main(async () => {
   const decline = bool(args, "decline");
   const revoke = bool(args, "revoke");
   if (decline && revoke) fail("bad_argument", "--decline and --revoke cannot be combined (--revoke already remembers a no)");
-  if (args.flags.to !== undefined) fail("bad_argument", "there is no --to: a voice is relayed to all the member's delegates at their shares, as their Quest profile does. To relay to someone, the member first makes them a delegate in their profile");
+  if (args.flags.to !== undefined) fail("bad_argument", "there is no --to: a voice is relayed to all the member's delegates at their shares, as their Quest profile does. To relay to someone, the member first makes them a delegate: in their profile, or by naming them to the agent (quest-delegate)");
   const asked = multiFlag("voice").map((v) => {
     if (!isHex(v) || size(v) !== 32) fail("bad_argument", `--voice must be a delegation hash (0x + 64 hex), got "${v}"`);
     return v.toLowerCase() as Hex;
