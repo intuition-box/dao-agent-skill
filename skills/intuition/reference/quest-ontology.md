@@ -149,6 +149,11 @@ Ask for `term_id`, `counter_term_id`, `creator_id` and the subject's `label`. Th
 chain by a few seconds: after a write, confirm on chain (`reference/post-write-verification.md`) before
 trusting a query.
 
+## Who a member is
+
+What other accounts say about a member (trust, follows, skills such as `governance`) is written by
+Atlas: `reference/atlas-ontology.md`.
+
 ## What an agent can and cannot do for a member
 
 | Action | Needs | Delegation scope |

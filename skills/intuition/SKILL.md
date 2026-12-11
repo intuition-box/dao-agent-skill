@@ -38,6 +38,10 @@ Only then plan the write itself.
 vote, a member nomination, https://quest.dao.intuition.box), read `reference/quest-ontology.md` first: it
 gives the exact claims the app reads and writes, and which ones only count when an admin backs them.
 
+**If it concerns Atlas** (atlas.box: following or trusting an account, interactions, collaborations, a
+member's skills or tools), read `reference/atlas-ontology.md` first: Atlas's predicates are fixed term
+ids, not found by label.
+
 ### Path A: Read-Only Exploration
 
 For searching atoms, browsing triples, analyzing the graph, or discovering positions — no wallet or on-chain setup needed.
@@ -231,6 +235,7 @@ reference/ (delegated writes)
 
 reference/ (intuition.box DAO)
   quest-ontology.md               Quest app: quests, quest proposals, entries, votes and member nominations as claims
+  atlas-ontology.md               Atlas (atlas.box): follow, trust, interaction, collaboration, skills and tools as claims
 
 delegation/                       Scripts for B2/B3 — run with `node <skill>/delegation/run.mjs <command>`
 ```
