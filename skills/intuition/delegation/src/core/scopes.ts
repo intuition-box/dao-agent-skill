@@ -82,6 +82,12 @@ export const caveat = {
     terms: encodePacked(["uint128", "uint128"], [0n, BigInt(unixSeconds)]),
     args: "0x",
   }),
+  /** Only these addresses may redeem (msg.sender of redeemDelegations). Terms: packed 20-byte addresses. */
+  redeemer: (who: Address[]): Caveat => ({
+    enforcer: E.redeemer,
+    terms: concat(who.map((w) => encodePacked(["address"], [w]))),
+    args: "0x",
+  }),
   /** Terms: periodAmount ‖ periodDuration ‖ startDate (3 × uint256). */
   periodicNative: (amountWei: bigint, periodSeconds: number, start: number): Caveat => ({
     enforcer: E.nativeTokenPeriodTransfer,
@@ -155,9 +161,21 @@ export function buildScope(scope: ScopeName, path: DelegationPath, o: ScopeOptio
   return { caveats, summary };
 }
 
+/**
+ * Quest variant: the ceiling the user's wallet grants to its agent delegation account. Same caveats as
+ * the direct delegation of that scope, in the same order, plus — last — a RedeemerEnforcer caveat naming
+ * the agent's wallet: only the agent key can redeem a chain that goes through this ceiling.
+ */
+export function buildCeiling(scope: "positions" | "create", o: ScopeOptions & { agent: Address }): { caveats: Caveat[]; summary: ScopeSummary } {
+  const { caveats, summary } = buildScope(scope, "b3", o);
+  return { caveats: [...caveats, caveat.redeemer([o.agent])], summary };
+}
+
 /** Recommended defaults shown at signing (user can change or opt out). */
 export const DEFAULTS = {
   expiryDays: 30,
+  /** Quest ceilings: long-lived, the working link set in the Quest profile carries the day-to-day expiry. */
+  ceilingExpiryDays: 365,
   gasPeriodAmount: "1", // TRUST
   gasPeriodDays: 7,
   /** Agent tops itself up from the gas delegation / 7715 budget below this balance. */

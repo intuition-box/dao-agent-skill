@@ -43,15 +43,17 @@ Goal:
   server's API hardening and the 7715 budget path (end-to-end).
 
 Artifacts:
-- `skills/intuition/delegation/test/unit.test.ts`
+- `skills/intuition/delegation/test/unit.test.ts`, `skills/intuition/delegation/test/quest.test.ts`
 - `skills/intuition/delegation/test/e2e-b3.ts`, `skills/intuition/delegation/test/e2e-b2.ts`
+- `skills/intuition/delegation/test/e2e-quest.ts` (Quest variant: ceilings, setup / link codes, the
+  `[working link, ceiling]` chain, redeemer check, revocation — fork only)
 
 Run:
 ```bash
 cd skills/intuition/delegation && npm ci
 npm test                                                   # unit, offline
 anvil --fork-url https://rpc.intuition.systems/http --chain-id 1155 --hardfork prague &
-node --import tsx test/e2e-b3.ts && node --import tsx test/e2e-b2.ts
+node --import tsx test/e2e-b3.ts && node --import tsx test/e2e-b2.ts && node --import tsx test/e2e-quest.ts
 # testnet fork: anvil … testnet RPC --chain-id 13579 --port 8546, then E2E_RPC=http://127.0.0.1:8546 E2E_CHAIN=testnet
 # live testnet (spends ~0.03 tTRUST per suite, returns leftovers):
 #   E2E_LIVE=1 E2E_CHAIN=testnet E2E_RPC=https://testnet.rpc.intuition.systems/http E2E_FUNDER=<ows wallet> node --import tsx test/e2e-b3.ts

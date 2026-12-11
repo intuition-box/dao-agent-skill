@@ -55,6 +55,17 @@ export const fail = (code: string, message: string, extra: Record<string, unknow
   throw new CliError(code, message, extra);
 };
 
+/** Not an error: the command can't go on until the user does something. Printed as `status: "action_required"`. */
+export class ActionRequired extends Error {
+  constructor(
+    public code: string,
+    message: string,
+    public extra: Record<string, unknown> = {},
+  ) {
+    super(message);
+  }
+}
+
 /** One JSON object on stdout per result — the machine-readable contract for agents. */
 export function out(obj: Record<string, unknown>) {
   process.stdout.write(JSON.stringify(obj, (_, v) => (typeof v === "bigint" ? v.toString() : v)) + "\n");
@@ -78,6 +89,11 @@ export async function main(fn: () => Promise<void>) {
   try {
     await fn();
   } catch (e: any) {
+    if (e instanceof ActionRequired) {
+      if (human) say(`\n▸ ${e.message}`);
+      else out({ status: "action_required", code: e.code, reason: e.message, ...e.extra });
+      return;
+    }
     const reason = e instanceof CliError ? e.message : (e?.shortMessage ?? e?.message ?? String(e));
     if (human) say(`\n✗ ${e instanceof CliError && e.code === "cancelled" ? "Cancelled" : "Stopped"}: ${reason}`);
     else if (e instanceof CliError) out({ status: "error", code: e.code, reason: e.message, ...e.extra });

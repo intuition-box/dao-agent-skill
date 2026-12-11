@@ -171,6 +171,10 @@ a terminal on it (your own wallet). Details: [reference/delegation.md](./referen
 [operations/delegation-setup-b2.md](./operations/delegation-setup-b2.md),
 [operations/delegation-setup-b3.md](./operations/delegation-setup-b3.md).
 
+Members of the Quest DAO app can instead paste the prompt from their Quest profile: the agent then sets up
+the own-wallet variant where the terminal step signs a ceiling and the day-to-day limits are set in the
+Quest profile ([operations/agent-setup-quest.md](./operations/agent-setup-quest.md)).
+
 ## Autonomous Mode
 
 For unattended execution, policy guardrails and runtime validation live in [reference/autonomous-policy.md](./reference/autonomous-policy.md).

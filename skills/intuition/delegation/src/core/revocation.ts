@@ -1,19 +1,31 @@
 /**
  * B3 revocation, shared by `revoke` and `sign-eoa`. `disableDelegation` must be sent by the delegator
- * (the user's EOA) — it works whether or not the account currently has 7702 code.
+ * (the user's EOA) — it works whether or not the account currently has 7702 code. Quest ceilings are
+ * signed by the same EOA, so they are revoked the same way; that also kills every working link under them.
  */
-import type { PublicClient } from "viem";
+import type { Hex, PublicClient } from "viem";
 import { delegationManagerAbi } from "./abi.js";
 import { fail, fmt, log } from "./cli.js";
-import { fromJson } from "./delegation.js";
+import { fromJson, type DelegationJson } from "./delegation.js";
 import { FRAMEWORK, type Network } from "./networks.js";
 import { agentWalletClient, userWalletClient, type UserWallet } from "./ows.js";
-import type { DelegationRecord } from "./store.js";
+
+/** What revocation needs from a record: direct delegations and Quest ceilings (both signed by the wallet). */
+export type Revocable = {
+  kind: "delegation" | "ceiling";
+  scope: string;
+  delegationHash: Hex;
+  delegation: DelegationJson;
+  summary: { capWei: string | null; expiresAt: number | null };
+};
+
+/** Key of a record in revocation results: `<scope>:<hash prefix>`, ceilings as `ceiling-<scope>:…`. */
+export const revokeKey = (r: Revocable) => `${r.kind === "ceiling" ? "ceiling-" : ""}${r.scope}:${r.delegationHash.slice(0, 10)}`;
 
 /** Records that can still execute (not disabled, not expired at chain time). */
-export async function stillValid(client: PublicClient, recs: DelegationRecord[]): Promise<DelegationRecord[]> {
+export async function stillValid<T extends { delegationHash: Hex; summary: { expiresAt: number | null } }>(client: PublicClient, recs: T[]): Promise<T[]> {
   const now = (await client.getBlock({ blockTag: "latest" })).timestamp;
-  const out: DelegationRecord[] = [];
+  const out: T[] = [];
   for (const r of recs) {
     if (r.summary.expiresAt !== null && BigInt(r.summary.expiresAt) <= now) continue;
     const off = await client.readContract({ address: FRAMEWORK.delegationManager, abi: delegationManagerAbi, functionName: "disabledDelegations", args: [r.delegationHash] });
@@ -31,7 +43,7 @@ export async function revokeFromAccount(
   client: PublicClient,
   net: Network,
   wallet: UserWallet,
-  recs: DelegationRecord[],
+  recs: Revocable[],
   opts: { reserveAgentWei?: bigint; noGasNext?: string } = {},
 ) {
   const results: Record<string, string> = {};
@@ -58,7 +70,7 @@ export async function revokeFromAccount(
 
   const { client: w } = userWalletClient(net, wallet);
   for (const r of recs) {
-    const key = `${r.scope}:${r.delegationHash.slice(0, 10)}`;
+    const key = revokeKey(r);
     log(`revoking ${key}…`);
     try {
       const hash = await w.writeContract({

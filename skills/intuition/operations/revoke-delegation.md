@@ -24,6 +24,13 @@ It disables, from the user's EOA, every still-valid delegation of those scopes e
 account — the current ones and any they replaced. Default: all three scopes. Output: `results` per
 delegation (`revoked <link>` / `already revoked` / `FAILED …`), `status: ok` or `partial`.
 
+**Quest ceilings** (`operations/agent-setup-quest.md`) are signed by the same wallet, so the same command
+revokes them; they appear in `results` as `ceiling-<scope>:…`. Revoking a ceiling stops every working link
+under it, at once and on-chain — this is the member's kill switch, and it needs nothing from the Quest app.
+To only tighten or pause the day-to-day limits, the member changes them in their Quest profile instead and
+pastes the new link code. A working link alone can't be revoked from here: its delegator is the agent
+delegation account, not the wallet.
+
 The revocations are always sent by the user's account (the DelegationManager requires it). If that
 account has too little TRUST for the fees — for instance because the agent spent its balance — the agent's
 wallet first sends it exactly what's needed (`feesSponsoredByAgent` in the output). If the agent can't
@@ -56,7 +63,8 @@ pointing to the page.
 ## Check
 
 `status` shows the scope `revoked` and `olderStillValid: 0`; any further action returns
-`authority_revoked`.
+`authority_revoked`. Quest: `quest.scopes.<scope>.ceiling.state` is `revoked` and `inForce.state` is
+`ceiling revoked`.
 
 ## Expiry vs revocation
 

@@ -14,6 +14,12 @@ user said yes to acting on their behalf and a valid delegation is on record. Nev
 | **B1** (default) | — | the user, per transaction | the user | none | — |
 | **B2** smart account | Hybrid smart account owned by the user's MetaMask EOA | the smart account | the user's EOA (receiver/creator pinned + MultiVault `approve`) — creator is the smart account where `createAtomsFor` doesn't exist | local web page + MetaMask (`operations/delegation-setup-b2.md`) | owner, from the page (UserOp) |
 | **B3** own EOA | the user's EOA, upgraded with EIP-7702 | the user's EOA | the user's EOA | one command in the user's own terminal (`operations/delegation-setup-b3.md`) | the user, `revoke` command |
+| **B3, Quest variant** | the user's EOA signs a ceiling to its agent delegation account; that account signs the working link in the Quest app | the user's EOA | the user's EOA | the same terminal command with `--via-account`, then the Quest profile (`operations/agent-setup-quest.md`) | the user, `revoke` command (ceiling); limits changed in the Quest profile |
+
+A **Quest variant** of B3 puts an account the user owns between the wallet and the agent, so the
+day-to-day limits are set in the member's Quest profile: see "Quest variant" below and
+`operations/agent-setup-quest.md`. Use it when the member pastes a prompt from their Quest profile naming
+an agent delegation account.
 
 The agent always pays gas from its own OWS wallet (default name `intuition-agent`), and can top itself up
 from a B3 `gas` delegation or a B2 ERC-7715 gas budget.
@@ -66,12 +72,15 @@ background. In B2/B3 this JSON is the write's result; don't also emit a B1 unsig
 | `caps --chain C [--create X] [--deposit Y]` | agent | spending-limit options priced with live costs: Monthly (Recommended), Quick test, Unlimited, Custom amounts — each with what it allows ("about 20 atoms or claims") |
 | `wallet-check --wallet W [--address A]` | agent, only after the user says the one-liner is done | B3: confirms the user's key is gone from OWS (`present: false`) |
 | `sign-eoa --chain C --wallet W …` | **the user, in their terminal**, inside the one-line import → sign → delete the agent builds | B3: shows the permissions decoded from the exact data to sign + a safety check, signs only after the user types `yes`; 7702 upgrade if needed |
+| `sign-eoa --chain C --wallet W --via-account A …` | **the user, in their terminal**, same one-liner | Quest: signs `positions` / `create` as ceilings to the wallet's agent delegation account `A` (must be the derived one), redeemable only by the agent; prints the setup code |
+| `setup-code --chain C [--account <user EOA>]` | agent | Quest: the setup code again (`setupCode`), rebuilt from the stored ceilings |
+| `import-link --chain C --code <link code>` (or `--code-file <path>`) | agent, when the member pastes a link code | Quest: check the working link(s) against the ceilings and the chain, store them (replaces the current link of each scope) |
 | `setup-server --chain C` | agent (background) | B2: serve the setup page on 127.0.0.1 |
 | `deposit`, `withdraw`, `create-atoms`, `create-triples` | agent | act under a delegation (`operations/delegated-write.md`) |
 | `fund --to smart-account\|agent` | agent | B2: pull TRUST from the matching 7715 budget |
 | `refill-gas` | agent | B3: pull TRUST for gas from the `gas` delegation |
-| `status [--account]` | agent | delegations (active / revoked / expired, older ones still valid), caps used, budgets, gas |
-| `revoke --chain C --wallet W [--scopes …]` | **the user, in their terminal**, inside the one-line import → revoke → delete | B3: disable delegations (the agent sponsors the fees if the account can't pay); B2: points to the page |
+| `status [--account]` | agent | delegations (active / revoked / expired, older ones still valid), caps used, budgets, gas; Quest: ceiling, working link and the limits in force per scope |
+| `revoke --chain C --wallet W [--scopes …]` | **the user, in their terminal**, inside the one-line import → revoke → delete | B3: disable delegations, Quest ceilings included (the agent sponsors the fees if the account can't pay); B2: points to the page |
 
 `--chain mainnet|testnet` is **required** for every command that signs or sends (use the network the user
 chose for the session); read-only commands default to mainnet. Common flags: `--account <user EOA>`,
@@ -83,7 +92,8 @@ machines), `OWS_VAULT_PATH` (custom OWS vault), `INTUITION_RPC_URL` (RPC overrid
 
 Local state (no keys): `agent.json`, `delegations/<chainId>/<account>/<scope>.json` (current),
 `…/history/<scope>-<hash>.json` (every delegation ever signed, so replaced ones stay revocable),
-`…/budget-7715-<smart-account|gas>.json`. Changing the agent wallet (`provision-agent --name other`)
+`…/budget-7715-<smart-account|gas>.json`; Quest: `…/ceiling-<scope>.json`, `…/link-<scope>.json`,
+`…/history/{ceiling,link}-<scope>-<hash>.json`, `…/quest-setup-code.txt`. Changing the agent wallet (`provision-agent --name other`)
 makes every existing delegation unusable (`authority_wrong_delegate`) — set up again.
 
 ## Scopes
@@ -105,7 +115,9 @@ Spending limits are chosen from presets priced with the chain's live costs (`cap
 **Unlimited** (confirmed explicitly), or **Custom** amounts, each described by what it allows.
 
 Never emitted: an empty caveat list, `ValueLteEnforcer` with a huge value, `ANY_DELEGATE`, a MultiVault
-scope without the receiver/creator pin (except the B2-without-`createFor` case above), redelegations.
+scope without the receiver/creator pin (except the B2-without-`createFor` case above). The skill never
+signs a redelegation. In the Quest variant it *redeems* one — the working link — that the member's own
+agent delegation account signed in the Quest app, after checking it (`import-link`).
 
 ### What the limits guarantee — and what they don't
 
@@ -142,6 +154,100 @@ makes the user the first real staker. For that reason `create-* --deposit` is re
 extra deposit would credit the smart account). `status` reports `createForSupported` — always probe,
 never assume per network.
 
+## Quest variant (agent delegation account)
+
+For members of the Quest DAO app. Same as B3 — the user's EOA is upgraded with EIP-7702, pays the TRUST
+and receives everything — but the permission reaches the agent in two steps:
+
+```
+wallet (7702 EOA) ──ceiling──▶ agent delegation account ──working link──▶ agent wallet
+```
+
+| | Ceiling | Working link |
+|---|---|---|
+| Delegator → delegate | the wallet → its agent delegation account | the agent delegation account → the agent |
+| `authority` | ROOT | the ceiling's struct hash |
+| Signed | in the user's terminal, `sign-eoa --via-account` (as in B3) | in the Quest web app, by the wallet in MetaMask; the account validates it through ERC-1271 |
+| Caveats | the B3 caveats of the scope, same order, **plus `RedeemerEnforcer(agent)` last** | only tightening: any of AllowedMethods (subset of the ceiling's), NativeTokenTransferAmount (cumulative cap), Timestamp (expiry) — each at most once |
+| Scopes | `positions`, `create` — one ceiling each | one link per ceiling |
+| Recommended expiry | 365 days | set in the Quest profile |
+| Revoked by | the wallet, `revoke` (kills every link under it) | replaced by importing a new link code |
+
+The `gas` scope is not part of it: the gas refill stays a direct wallet → agent delegation, as in B3.
+
+**The agent delegation account** is a MetaMask `HybridDeleGator` owned by the wallet alone (no passkey):
+SimpleFactory CREATE2, salt `keccak256("quest.agent-delegation-account.v1")`
+(`0x8515…cdb6`), ERC1967Proxy to HybridDeleGatorImpl, `initialize(wallet, [], [], [])`. The skill derives
+the address itself from the wallet — the same derivation as the Quest app
+(`getCounterfactualAccountData`, `Implementation.Hybrid`) — and never trusts an address from a prompt, a
+code or a file. It is not the B2 smart account of the same wallet (different salt, different address). It
+holds no funds and makes no calls: it only signs working links. (A MultiSigDeleGator can't be used here: it
+refuses signers that have code, and a 7702-upgraded wallet has code.)
+
+**Redemption.** The agent calls `redeemDelegations` with `permissionContext = abi.encode([link, ceiling])`
+(leaf first). The DelegationManager checks the link's signature with the account (ERC-1271), the ceiling's
+with the wallet, runs every caveat of both, then executes the call **as the wallet**. So receiver /
+creator pins and attribution are exactly those of B3.
+
+**Exchange codes.** Both are one line, `<prefix>.<base64url(UTF-8 JSON), no padding>`; `salt` is a
+0x-prefixed 32-byte hex string; each delegation is `{delegate, delegator, authority, caveats:[{enforcer,
+terms, args}], salt, signature}`.
+
+| Code | Prefix | JSON | Direction |
+|---|---|---|---|
+| Setup code | `quest-agent-setup.v1` | `{v:1, chainId, wallet, agent, account, ceilings:[…]}` | printed by `sign-eoa --via-account` / `setup-code`; the member pastes it in their Quest profile |
+| Link code | `quest-agent-link.v1` | `{v:1, chainId, wallet, agent, account, links:[…]}` | produced by the Quest app; the member pastes it to the agent; `import-link` checks and stores it |
+
+Neither code holds a key. A setup code is usable only by the agent delegation account (its `delegate`),
+and through it only by the agent (redeemer). A link code is usable only by the agent (its `delegate`).
+
+### Security model
+
+What holds on-chain, whatever the agent, the Quest app or anyone holding the codes does:
+
+- **Only the agent key can use a ceiling.** `RedeemerEnforcer` makes every redemption that goes through
+  the ceiling revert unless the agent's wallet sends it. Even a link the wallet itself signed to another
+  address can't be redeemed.
+- **Only the wallet can create a link.** The agent delegation account's only owner is the wallet, so a
+  link is valid only with the wallet's signature. The agent can't sign one, the Quest app can't sign one.
+  The agent can't use the ceiling without a link either (it is not the ceiling's delegate).
+- **A link can only tighten.** Every caveat of the ceiling still runs at each redemption, whatever the
+  link says: target, methods, receiver pin, the ceiling's cap and expiry, the redeemer. A link with no
+  caveat gives exactly the ceiling. `import-link` and the pre-write gate also refuse, off-chain, any link
+  carrying another enforcer.
+- **Two caps, two counters.** The ceiling's cap counts everything ever spent under it, across all links.
+  Each link's cap counts what was spent under that link; a new link starts at zero. The limit in force is
+  the tighter of the two (`status` → `inForce`).
+- **Revoking the ceiling stops everything under it**, from the wallet alone (`revoke`).
+
+What the skill adds off-chain: it derives the account from the wallet; the pre-signing safety check
+requires the redeemer caveat and the right delegate (`unsafe_delegation` otherwise); `import-link` checks
+the link code end to end before storing anything; the authority gate re-checks both delegations before
+every write (`reference/delegation-authority.md`).
+
+What stays at risk — say it to the member at setup:
+
+- Everything in "What the limits guarantee — and what they don't" above still applies, within the limits
+  in force: which term, which curve, which price; withdrawals aren't capped.
+- **The ceiling is the worst case.** If the member is tricked into signing a loose link in their wallet
+  (a fake Quest page, a compromised Quest app), the agent could act up to the ceiling — never beyond, and
+  still only the agent key, still only to the member's own positions. Choose the ceiling as the most you
+  would ever accept, not as a formality.
+- **Replaced links stay valid on-chain.** Importing a new link code replaces the link the agent *uses*; the
+  earlier link is not disabled on-chain (only the account could do it). This agent never uses a replaced
+  link, and the agent key is the only one that could; a compromised agent key could, within that link's
+  own limits and the ceiling. To be sure after lowering limits or if the agent's machine is in doubt:
+  revoke the ceiling and set up again.
+- **The agent key.** Whoever controls the agent's OWS wallet can act within the limits in force. Same as B3.
+- **Owner changes.** The wallet could later add a passkey to the account or hand it over. The skill then
+  refuses to act (`authority_not_executable`).
+
+### Which grant is used
+
+A scope can have both a direct B3 delegation and a ceiling on record. The agent uses the one signed last;
+`sign-eoa` (either mode) lists the other as an earlier permission and recommends revoking it. With a
+ceiling and no working link the agent does not fall back to anything: `action_required` / `link_required`.
+
 ## Funding
 
 | | B2 | B3 |
@@ -167,7 +273,7 @@ bytecode verified on both chains). DelegationManager `VERSION()` = `1.3.0`.
 |---|---|
 | DelegationManager | `0xdb9B1e94B5b69Df7e401DDbedE43491141047dB3` |
 | EIP7702StatelessDeleGator (impl) | `0x63c0c19a282a1B52b07dD5a65b58948A07DAE32B` |
-| HybridDeleGator (impl) | `0x48dBe696A4D990079e039489bA2053B36E8FFEC4` |
+| HybridDeleGator (impl) — B2 smart account, Quest agent delegation account | `0x48dBe696A4D990079e039489bA2053B36E8FFEC4` |
 | SimpleFactory | `0x69Aa2f9fe1572F1B640E1bbc512f5c3a734fc77c` |
 | EntryPoint v0.7 | `0x0000000071727De22E5E9d8BAf0edAc6f37da032` |
 | AllowedTargetsEnforcer | `0x7F20f61b1f09b08D970938F6fa563634d65c4EeB` |
@@ -178,6 +284,7 @@ bytecode verified on both chains). DelegationManager `VERSION()` = `1.3.0`.
 | NativeTokenPeriodTransferEnforcer | `0x9BC0FAf4Aca5AE429F4c06aEEaC517520CB16BD9` |
 | TimestampEnforcer | `0x1046bb45C8d673d4ea75321280DB34899413c069` |
 | ValueLteEnforcer | `0x92Bf12322527cAA612fd31a0e810472BBB106A8F` |
+| RedeemerEnforcer (Quest ceilings) | `0xE144b0b2618071B4E56f746313528a669c7E65c5` |
 
 `0xA9BC…`, sometimes quoted for NativeTokenTransferAmountEnforcer, has **no code** on Intuition. Do not use it.
 
@@ -191,6 +298,7 @@ bytecode verified on both chains). DelegationManager `VERSION()` = `1.3.0`.
 | ExactCalldata | the exact calldata (`0x` = plain transfer only) |
 | NativeTokenTransferAmount | `uint256 allowance` — cumulative `execution.value` over all redemptions |
 | NativeTokenPeriodTransfer | `uint256 periodAmount ‖ uint256 periodDuration ‖ uint256 startDate` |
+| Redeemer | packed 20-byte addresses allowed to call `redeemDelegations` (Quest ceilings: exactly the agent) |
 | Timestamp | `uint128 validAfter ‖ uint128 validBefore` (0 = unset, bounds exclusive, compared to `block.timestamp`) |
 
 Each scope includes enforcers that accept only single-call, default-execution mode, so batch execution
@@ -230,6 +338,9 @@ redemption draws from first. Only approve the user's own smart account.
   account's TRUST. Budgets are revoked in MetaMask → Permissions.
 - Re-signing a scope does not disable the previous delegation: B3 `sign-eoa` lists every still-valid
   earlier delegation of the account and recommends revoking them; `status` shows `olderStillValid` per scope.
+- Quest: ceilings are revoked by the wallet with the same `revoke` command (listed as `ceiling-<scope>`);
+  that stops every working link under them. Day-to-day limits are changed in the Quest profile (new link
+  code). See "Quest variant → Security model" for replaced links.
 - Expiry: delegations die on their own at `validBefore`.
 
 The agent cannot revoke on the user's behalf, by design.
@@ -244,6 +355,14 @@ The agent cannot revoke on the user's behalf, by design.
 | `authority_not_executable` | delegator isn't the expected account kind (B3 EOA no longer upgraded, B2 account missing) | stop; set up again if the user wants |
 | `authority_wrong_delegate` | delegation is for another agent wallet | the agent wallet changed; set up again |
 | `authority_tampered`, `authority_wrong_chain`, `authority_wrong_manager`, `authority_unsupported_chain` | the local record doesn't match / was edited | stop; set up again |
+| `status: "action_required"`, `code: "link_required"` | Quest: a ceiling is on record but no working link for it | ask the member to set limits in their Quest profile and paste the link code; `import-link` |
+| `authority_link_expired`, `authority_link_revoked`, `authority_link_not_yet_valid` | Quest: the working link stopped (or hasn't started) | the member sets limits again in their Quest profile; `import-link` |
+| `authority_link_invalid` | Quest: the stored link does not fit its ceiling or carries something a link may not | stop; ask for a new link code; report it |
+| `account_mismatch` | Quest: `--via-account` / the code's `account` is not the wallet's agent delegation account | copy the prompt / code again from the Quest profile, connected with the right wallet |
+| `no_ceiling` | Quest: no usable ceiling on record for that wallet | `operations/agent-setup-quest.md` from step 2 |
+| `bad_link_code`, `wrong_code_type`, `unsupported_version`, `wrong_chain`, `agent_mismatch` | Quest: the pasted code can't be read or is for something else | `operations/agent-setup-quest.md` step 5 table |
+| `account_not_deployed`, `account_not_hybrid`, `account_owner_mismatch` | Quest: the agent delegation account isn't deployed / isn't the expected account | finish the setup in the Quest profile; otherwise stop and report |
+| `link_wrong_delegator`, `link_wrong_delegate`, `link_unknown_ceiling`, `link_ceiling_replaced`, `link_ceiling_revoked`, `link_ceiling_expired`, `link_widens_methods`, `link_bad_caveat`, `link_duplicate_scope`, `link_bad_signature`, `link_expired`, `link_revoked`, `ceiling_tampered`, `ceiling_wrong_chain`, `ceiling_wrong_manager` | Quest: `import-link` refused a link; nothing was stored | `operations/agent-setup-quest.md` step 5 table; never work around it |
 | `authority_paused` | DelegationManager redemptions paused | wait; B1 meanwhile |
 | `cap_exceeded` | the cumulative cap would be exceeded (`left` in the output) | tell the user what's left |
 | `insufficient_funds` | delegator balance too low | B2: `fund --to smart-account` or ask for a transfer; B3: ask the user |
@@ -268,5 +387,6 @@ The agent cannot revoke on the user's behalf, by design.
 Common decoded reasons: `AllowedCalldataEnforcer:invalid-calldata` (receiver/creator not the user),
 `AllowedMethodsEnforcer:method-not-allowed`, `AllowedTargetsEnforcer:target-address-not-allowed`,
 `NativeTokenTransferAmountEnforcer:allowance-exceeded`, `TimestampEnforcer:expired-delegation`,
-`NativeTokenPeriodTransferEnforcer:transfer-amount-exceeded`, `MultiVault_SenderNotApproved` /
+`NativeTokenPeriodTransferEnforcer:transfer-amount-exceeded`, `RedeemerEnforcer:…`
+(Quest: not sent by the agent key), `MultiVault_SenderNotApproved` /
 `RedeemerNotApproved` / `CreatorNotApproved` (B2 approval missing), `CannotUseADisabledDelegation` (revoked).

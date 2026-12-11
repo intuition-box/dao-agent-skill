@@ -4,6 +4,11 @@
  *   $INTUITION_HOME/delegations/<chainId>/<account>/history/<scope>-<hash>.json                 (every one ever signed, for revocation)
  *   $INTUITION_HOME/delegations/<chainId>/<account>/budget-7715-<purpose>.json   (B2 recurring budgets:
  *       "smart-account" pays only the smart account, "gas" pays only the agent)
+ *   $INTUITION_HOME/delegations/<chainId>/<account>/ceiling-<scope>.json       (Quest: wallet → agent delegation account)
+ *   $INTUITION_HOME/delegations/<chainId>/<account>/link-<scope>.json          (Quest: agent delegation account → agent,
+ *       signed by the member in the Quest app and imported with `import-link`)
+ *   $INTUITION_HOME/delegations/<chainId>/<account>/history/{ceiling,link}-<scope>-<hash>.json
+ *   $INTUITION_HOME/delegations/<chainId>/<account>/quest-setup-code.txt       (the code pasted in the Quest profile)
  *   $INTUITION_HOME/agent.json                                        (agent OWS wallet name)
  * A signed delegation is a bearer credential only for its `delegate` (the agent), and holds no key.
  */
@@ -33,6 +38,53 @@ export type DelegationRecord = {
   delegationHash: Hex;
   permissionContext: Hex;
   summary: ScopeSummary;
+  delegation: DelegationJson;
+  createdAt: string;
+};
+
+export type QuestScope = "positions" | "create";
+export const QUEST_SCOPES: QuestScope[] = ["positions", "create"];
+
+/**
+ * Quest ceiling: signed by the user's wallet (7702 EOA) to its agent delegation account, redeemable only
+ * by `agent` (RedeemerEnforcer). Same shape as a direct delegation record, so the user-run revoke flow
+ * handles it unchanged; `kind` keeps it from ever being loaded as a direct delegation.
+ */
+export type CeilingRecord = Omit<DelegationRecord, "kind" | "path" | "scope"> & {
+  kind: "ceiling";
+  path: "b3";
+  scope: QuestScope;
+  /** The only address allowed to redeem (the agent's wallet). `delegate` is the agent delegation account. */
+  agent: Address;
+};
+
+/** What a working link narrows, decoded from its caveats at import. */
+export type LinkLimits = {
+  /** Selectors still allowed, or null when the link keeps all of the ceiling's methods. */
+  methods: Hex[] | null;
+  capWei: string | null;
+  expiresAt: number | null;
+  /** TimestampEnforcer validAfter, when set. */
+  notBefore: number | null;
+};
+
+/** Quest working link: agent delegation account → agent, authority = the ceiling's hash. Never signed by the skill. */
+export type LinkRecord = {
+  version: 1;
+  kind: "link";
+  scope: QuestScope;
+  chainId: number;
+  /** The user's wallet. */
+  account: Address;
+  /** The agent delegation account (signs through ERC-1271 with the wallet's key). */
+  delegator: Address;
+  /** The agent's wallet. */
+  delegate: Address;
+  delegationManager: Address;
+  delegationHash: Hex;
+  /** Struct hash of the ceiling this link hangs from (= its `authority`). */
+  ceilingHash: Hex;
+  summary: LinkLimits;
   delegation: DelegationJson;
   createdAt: string;
 };
@@ -83,15 +135,18 @@ export function saveDelegation(r: DelegationRecord): string {
   return p;
 }
 
+const DIRECT_SCOPES: ScopeName[] = ["positions", "create", "gas"];
+
 /** Every delegation ever saved for this account (optionally one scope), newest first. */
 export function loadHistory(chainId: number, account: Address, scope?: ScopeName): DelegationRecord[] {
   const dir = join(dirFor(chainId, account), "history");
   const recs: DelegationRecord[] = existsSync(dir)
     ? readdirSync(dir)
-        .filter((f) => f.endsWith(".json") && (!scope || f.startsWith(`${scope}-`)))
+        // Direct delegations only: Quest ceilings and links are archived as ceiling-… / link-….
+        .filter((f) => f.endsWith(".json") && (scope ? [scope] : DIRECT_SCOPES).some((s) => f.startsWith(`${s}-`)))
         .map((f) => JSON.parse(readFileSync(join(dir, f), "utf8")) as DelegationRecord)
     : [];
-  for (const s of scope ? [scope] : (["positions", "create", "gas"] as ScopeName[])) {
+  for (const s of scope ? [scope] : DIRECT_SCOPES) {
     const cur = loadDelegation(chainId, account, s);
     if (cur && !recs.some((r) => r.delegationHash.toLowerCase() === cur.delegationHash.toLowerCase())) recs.push(cur);
   }
@@ -105,6 +160,85 @@ export function loadDelegation(chainId: number, account: Address, scope: ScopeNa
   if (r.kind !== "delegation" || r.chainId !== chainId || r.account.toLowerCase() !== account.toLowerCase())
     throw new Error(`${p} does not match chain ${chainId} / account ${account}`);
   return r;
+}
+
+// ───────────────────────────── Quest: ceilings and working links ─────────────────────────────
+
+function saveQuest<T extends CeilingRecord | LinkRecord>(r: T): string {
+  const dir = dirFor(r.chainId, r.account);
+  mkdirSync(join(dir, "history"), { recursive: true, mode: 0o700 });
+  writePrivate(join(dir, "history", `${r.kind}-${r.scope}-${r.delegationHash.toLowerCase()}.json`), r);
+  const p = join(dir, `${r.kind}-${r.scope}.json`);
+  writePrivate(p, r);
+  return p;
+}
+
+function loadQuest<T extends CeilingRecord | LinkRecord>(kind: T["kind"], chainId: number, account: Address, scope: QuestScope): T | null {
+  const p = join(dirFor(chainId, account), `${kind}-${scope}.json`);
+  if (!existsSync(p)) return null;
+  const r = JSON.parse(readFileSync(p, "utf8")) as T;
+  if (r.kind !== kind || r.scope !== scope || r.chainId !== chainId || r.account.toLowerCase() !== account.toLowerCase())
+    throw new Error(`${p} does not match ${kind} "${scope}" on chain ${chainId} / account ${account}`);
+  return r;
+}
+
+function loadQuestHistory<T extends CeilingRecord | LinkRecord>(kind: T["kind"], chainId: number, account: Address, scope?: QuestScope): T[] {
+  const dir = join(dirFor(chainId, account), "history");
+  const scopes = scope ? [scope] : QUEST_SCOPES;
+  const recs: T[] = existsSync(dir)
+    ? readdirSync(dir)
+        .filter((f) => f.endsWith(".json") && scopes.some((s) => f.startsWith(`${kind}-${s}-`)))
+        .map((f) => JSON.parse(readFileSync(join(dir, f), "utf8")) as T)
+        .filter((r) => r.kind === kind)
+    : [];
+  for (const s of scopes) {
+    const cur = loadQuest<T>(kind, chainId, account, s);
+    if (cur && !recs.some((r) => r.delegationHash.toLowerCase() === cur.delegationHash.toLowerCase())) recs.push(cur);
+  }
+  return recs.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+}
+
+/** Save as the current ceiling of its scope and archive it (replaced ceilings stay revocable). */
+export const saveCeiling = (r: CeilingRecord): string => saveQuest(r);
+export const loadCeiling = (chainId: number, account: Address, scope: QuestScope) => loadQuest<CeilingRecord>("ceiling", chainId, account, scope);
+/** Every ceiling ever signed for this account (optionally one scope), newest first. */
+export const loadCeilingHistory = (chainId: number, account: Address, scope?: QuestScope) => loadQuestHistory<CeilingRecord>("ceiling", chainId, account, scope);
+
+/** Save as the current working link of its scope (replacing the previous one) and archive it. */
+export const saveLink = (r: LinkRecord): string => saveQuest(r);
+export const loadLink = (chainId: number, account: Address, scope: QuestScope) => loadQuest<LinkRecord>("link", chainId, account, scope);
+export const loadLinkHistory = (chainId: number, account: Address, scope?: QuestScope) => loadQuestHistory<LinkRecord>("link", chainId, account, scope);
+
+const setupCodePath = (chainId: number, account: Address) => join(dirFor(chainId, account), "quest-setup-code.txt");
+
+export function saveSetupCode(chainId: number, account: Address, code: string): string {
+  const dir = dirFor(chainId, account);
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const p = setupCodePath(chainId, account);
+  writeFileSync(p, code + "\n", { mode: 0o600 });
+  try {
+    chmodSync(p, 0o600);
+  } catch {}
+  return p;
+}
+
+/**
+ * How the agent acts for a scope right now. A scope can have a direct delegation (wallet → agent) and a
+ * Quest ceiling (wallet → agent delegation account): the one signed last is the member's latest choice.
+ */
+export type CurrentGrant =
+  | { mode: "direct"; rec: DelegationRecord }
+  | { mode: "quest"; ceiling: CeilingRecord; link: LinkRecord | null };
+
+export function currentGrant(chainId: number, account: Address, scope: ScopeName): CurrentGrant | null {
+  const rec = loadDelegation(chainId, account, scope);
+  const ceiling = scope === "gas" ? null : loadCeiling(chainId, account, scope);
+  if (ceiling && (!rec || ceiling.createdAt >= rec.createdAt)) {
+    const link = loadLink(chainId, account, ceiling.scope);
+    // A link signed for an earlier ceiling is not usable with this one.
+    return { mode: "quest", ceiling, link: link && link.ceilingHash.toLowerCase() === ceiling.delegationHash.toLowerCase() ? link : null };
+  }
+  return rec ? { mode: "direct", rec } : null;
 }
 
 export function saveBudget(r: BudgetRecord): string {

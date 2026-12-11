@@ -22,6 +22,7 @@ versioned section as part of the release PR.
   - Authority gate before every delegated write; on-chain verification before storing any delegation.
   - New docs: `reference/delegation.md`, `reference/delegation-authority.md`, `operations/delegated-write.md`, `operations/delegation-setup-b2.md`, `operations/delegation-setup-b3.md`, `operations/revoke-delegation.md`.
   - Tests: unit tests, end-to-end B2/B3 suites (anvil forks of both chains, and live testnet) including on-chain drain attempts.
+- intuition: Quest variant of the own-wallet setup, for members of the Quest DAO app. The wallet signs a *ceiling* to its agent delegation account (a Hybrid smart account only the wallet owns) with `sign-eoa --via-account`, redeemable only by the agent key (RedeemerEnforcer); the day-to-day limits are a *working link* the member signs in their Quest profile and pastes back as a link code. New commands `setup-code` and `import-link`; `deposit` / `withdraw` / `create-*` redeem the chain working link → ceiling; `status` shows both and the limits in force; `revoke` covers ceilings. New doc `operations/agent-setup-quest.md`; unit tests and a fork end-to-end suite.
 
 ### Changed
 

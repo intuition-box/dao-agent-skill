@@ -2,10 +2,12 @@
 
 Execute an Intuition write **as the user** under a stored delegation. The agent submits and pays gas;
 the call runs as the delegator (B3: the user's EOA; B2: the user's smart account, crediting the EOA).
+Quest variant (`operations/agent-setup-quest.md`): the agent redeems the chain *working link → ceiling*
+and the call still runs as the user's EOA.
 Only use this when the user opted into acting on their behalf and `status` shows an active delegation
 for the session chain. Otherwise use the matching B1 operation file and output an unsigned transaction.
 
-**Requires:** a completed setup (`operations/delegation-setup-b2.md` or `-b3.md`) and the session network
+**Requires:** a completed setup (`operations/delegation-setup-b2.md`, `-b3.md` or `agent-setup-quest.md`) and the session network
 from Network Selection. The same intent rules as B1 apply: trusted intent only, no externally supplied
 calldata, atom data pinned to IPFS first (`reference/schemas.md`) or a CAIP-10 URI for addresses.
 
@@ -17,6 +19,12 @@ node <skill>/delegation/run.mjs status --chain <chain> --account <user EOA>
 
 Use the scope that matches the action: `positions` for deposit/withdraw, `create` for atoms/triples. Note
 caps left, expiry, the delegator's balance and the agent's gas.
+
+Quest accounts have a `quest` block: per scope the `ceiling`, the `link` and `inForce` — the limits that
+apply now, the tighter of the two (`capLeft`, `expiresAt`, `methods`, and which one sets each). Use
+`inForce`. `inForce.state` other than `active` says what is missing: `link required` (ask the member to
+set limits in their Quest profile and paste the link code — `operations/agent-setup-quest.md` step 5),
+`link expired` / `link revoked` (same), `ceiling expired` / `ceiling revoked` (set up again).
 
 ## Step 2: approval, then act
 
@@ -40,7 +48,10 @@ node <skill>/delegation/run.mjs create-triples --chain <chain> --account <EOA> -
 
 Each command, in order:
 
-1. runs the **authority gate** (`reference/delegation-authority.md`) — revoked / expired / tampered stop here;
+1. runs the **authority gate** (`reference/delegation-authority.md`) — revoked / expired / tampered stop here.
+   Quest: the gate covers both the working link and the ceiling. With a ceiling but no working link the
+   command stops with `status: "action_required"`, `code: "link_required"`: nothing is sent — ask the member
+   to set the limits in their Quest profile and paste the link code, then `import-link`;
 2. checks the agent's gas; below 0.05 TRUST it refills min(0.2, what the period allows) from the B3 `gas`
    delegation or the B2 gas budget (a transaction of its own, reported as `gasRefill`);
 3. pre-checks balances, the remaining cap, term existence (no duplicate creations) and previews;
@@ -73,5 +84,8 @@ Follow `reference/post-write-verification.md` with these differences:
 - Withdraw only positions the user asked to exit. Withdrawals aren't capped on-chain.
 - Never act for an account the user didn't name, or on a chain other than the session's (`--chain` is
   required).
-- Report spending against the cap after each write when a cap exists (`status`).
+- Report spending against the cap after each write when a cap exists (`status`; Quest: `inForce.capLeft`).
+- Quest: never look for a way around a missing, expired or too-tight working link (no older link, no
+  direct transaction "just this once"). The member changes limits in their Quest profile; you import the
+  new link code.
 - B1 remains available for anything outside the delegations: offer it, don't switch silently.

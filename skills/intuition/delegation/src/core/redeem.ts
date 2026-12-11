@@ -9,8 +9,8 @@ import { MODE_SINGLE_DEFAULT, delegationHash, encodeExecution, redeemCalldata } 
 import { FRAMEWORK, type Network } from "./networks.js";
 import { agentWalletClient } from "./ows.js";
 import { DEFAULTS } from "./scopes.js";
-import { loadBudget, loadDelegation, type DelegationRecord } from "./store.js";
-import { authorityGate, decodePermissionContext } from "./verify.js";
+import { loadBudget, loadDelegation, type CeilingRecord, type DelegationRecord, type LinkRecord } from "./store.js";
+import { authorityGate, chainGate, decodePermissionContext } from "./verify.js";
 import { fail, fmt, log } from "./cli.js";
 
 export type Call = { target: Address; value: bigint; data: Hex };
@@ -41,38 +41,55 @@ export async function sendRedeem(client: PublicClient, net: Network, ctx: Hex, c
   return { hash, status: receipt.status, gasUsed: receipt.gasUsed, receipt };
 }
 
+/** What the agent redeems: one direct delegation, or the Quest chain [working link, ceiling]. */
+export type Grant = { mode: "direct"; rec: DelegationRecord } | { mode: "quest"; ceiling: CeilingRecord; link: LinkRecord };
+
 /**
- * Run a call under a stored delegation: gate, simulate, optionally send. Returns the JSON result.
+ * Authority gate for a grant (reference/delegation-authority.md). Returns the permission context to
+ * redeem — for a chain it is rebuilt from the two stored structs; fails with `authority_<code>` otherwise.
+ */
+export async function gateGrant(client: PublicClient, net: Network, g: Grant, agent: Address): Promise<Hex> {
+  if (g.mode === "direct") {
+    const gate = await authorityGate(client, net, g.rec, agent);
+    if (!gate.ok) fail(`authority_${gate.code}`, gate.reason, { scope: g.rec.scope, account: g.rec.account });
+    return g.rec.permissionContext;
+  }
+  const gate = await chainGate(client, net, g.ceiling, g.link, agent);
+  if (!gate.ok) return fail(`authority_${gate.code}`, gate.reason, { scope: g.ceiling.scope, account: g.ceiling.account, via: g.ceiling.delegate });
+  return gate.permissionContext;
+}
+
+/**
+ * Run a call under a grant: gate, simulate, optionally send. Returns the JSON result.
  * Callers that may need a gas refill must call `ensureAgentGas` BEFORE their own balance checks and
  * this simulation, so the refill can't invalidate them.
  */
-export async function runDelegated(
-  client: PublicClient,
-  net: Network,
-  rec: DelegationRecord,
-  agent: Address,
-  call: Call,
-  opts: { dryRun: boolean },
-) {
-  const gate = await authorityGate(client, net, rec, agent);
-  if (!gate.ok) fail(`authority_${gate.code}`, gate.reason, { scope: rec.scope, account: rec.account });
-  const sim = await simulateRedeem(client, agent, rec.permissionContext, call);
+export async function runGrant(client: PublicClient, net: Network, g: Grant, agent: Address, call: Call, opts: { dryRun: boolean }) {
+  const ctx = await gateGrant(client, net, g, agent);
+  const rec = g.mode === "direct" ? g.rec : g.ceiling;
   const base = {
     chain: net.name,
     path: rec.path,
     scope: rec.scope,
     account: rec.account,
     delegator: rec.delegator,
-    delegationHash: rec.delegationHash,
+    ...(g.mode === "quest"
+      ? { via: "agent-delegation-account", agentDelegationAccount: g.ceiling.delegate, delegationHash: g.link.delegationHash, ceilingHash: g.ceiling.delegationHash }
+      : { delegationHash: rec.delegationHash }),
     target: call.target,
     value: call.value.toString(),
   };
+  const sim = await simulateRedeem(client, agent, ctx, call);
   if (sim) fail("simulation_failed", sim, base);
   if (opts.dryRun) return { status: "simulated", ...base };
-  const r = await sendRedeem(client, net, rec.permissionContext, call);
+  const r = await sendRedeem(client, net, ctx, call);
   if (r.status !== "success") fail("reverted", `transaction reverted: ${r.hash}`, { tx: r.hash, ...base });
   return { status: "success", tx: r.hash, explorer: `${net.explorer}/tx/${r.hash}`, gasUsed: r.gasUsed.toString(), ...base, receipt: r.receipt };
 }
+
+/** Run a call under one stored direct delegation (see `runGrant`). */
+export const runDelegated = (client: PublicClient, net: Network, rec: DelegationRecord, agent: Address, call: Call, opts: { dryRun: boolean }) =>
+  runGrant(client, net, { mode: "direct", rec }, agent, call, opts);
 
 /**
  * If the agent is low on gas, pull a refill: B3 `gas` delegation (periodic, recipient pinned to the agent)
