@@ -20,6 +20,19 @@ npx skills add 0xintuition/agent-skills --skill intuition
 npx skills add 0xintuition/agent-skills --skill erc8004-agent-layer
 ```
 
+This repository is the intuition.box DAO's fork. To install the `intuition` skill from it:
+
+```bash
+npx skills add intuition-box/dao-agent-skill --skill intuition
+```
+
+The Quest agent setup (`skills/intuition/operations/agent-setup-quest.md`) currently lives on the branch
+`feat/quest-agent-setup`. A plain clone of that branch works too:
+
+```bash
+git clone -b feat/quest-agent-setup https://github.com/intuition-box/dao-agent-skill
+```
+
 Once installed, skills are available in your agent's session. Use `/intuition`
 for generic protocol operations. Use `/erc8004-agent-layer` to produce the
 ERC-8004 semantic plan, then start protocol preparation only in a new user turn

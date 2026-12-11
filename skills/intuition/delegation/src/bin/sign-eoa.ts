@@ -19,13 +19,23 @@
  * upgrade to EIP7702StatelessDeleGator if needed (authorization signed by the user's key, transaction paid
  * by the agent) → sign each scope with OWS → verify (struct hash vs chain, ECDSA signer, ERC-1271) → save.
  *
+ * Quest variant (operations/agent-setup-quest.md): with --via-account <agent delegation account> the
+ * positions / create permissions are signed as *ceilings* to the wallet's agent delegation account (derived
+ * here from the wallet; the flag must match), each with a redeemer restriction naming the agent's wallet.
+ * The gas refill stays a direct permission. After signing, the command saves the setup code and creates
+ * the agent delegation account if it does not exist yet (a permissionless factory call, sent and paid by
+ * the agent like the upgrade — a failure there is reported, never fatal: `await-link` retries it). The
+ * agent then hands the setup code to the member's Quest profile (`await-link`), where the day-to-day
+ * limits are set.
+ *
  * Flags:
  *   --wallet <ows wallet>                 the OWS wallet holding the user's key (imported by the user)
+ *   --via-account <address>               Quest: sign ceilings to this agent delegation account (must be the one derived from the wallet)
  *   --scopes positions,create[,gas]       default positions,create (+ gas when --gas-amount is given)
  *   --preset monthly|test|unlimited       spending limits + expiry from `caps` (or set them one by one below)
  *   --cap-positions <TRUST|unlimited>     cumulative TRUST the agent may deposit — required, no default
  *   --cap-create <TRUST|unlimited>        cumulative TRUST the agent may spend creating — required, no default
- *   --expiry-days <n|none>                default 30
+ *   --expiry-days <n|none>                default 30 (365 with --via-account)
  *   --gas-amount <TRUST> --gas-days <n>   recurring refill of the agent's gas (proposed: 1 TRUST / 7 days)
  *   --no-gas                              no refill
  *   --yes                                 tests only (needs INTUITION_UNATTENDED_SIGNING=1 and --wallet)
@@ -37,12 +47,15 @@ import { FRAMEWORK, resolveNetwork, type Network } from "../core/networks.js";
 import { accountKind, assertDomain, publicClient } from "../core/client.js";
 import { basename, dirname } from "node:path";
 import { homedir } from "node:os";
-import { say, speakToHumans, ask, bool, chainFlag, confirm, fail, fmt, isTty, log, main, out, parseArgs, parseTrust, str } from "../core/cli.js";
+import { say, speakToHumans, ask, bool, chainFlag, confirm, fail, fmt, isTty, log, main, needAddress, out, parseArgs, parseTrust, str } from "../core/cli.js";
 import { delegationHash, delegationTypedDataJson, fromJson, permissionContext, randomSalt, splitSignature, toJson, type Delegation } from "../core/delegation.js";
 import { agentWalletClient, signAuthorization, signTypedDataJson, withUserWallet, type UserWallet } from "../core/ows.js";
-import { revokeFromAccount, stillValid } from "../core/revocation.js";
-import { DEFAULTS, buildScope, type ScopeName } from "../core/scopes.js";
-import { loadAgentConfig, loadDelegation, loadHistory, saveDelegation, type DelegationRecord } from "../core/store.js";
+import { revokeFromAccount, revokeKey, stillValid, type Revocable } from "../core/revocation.js";
+import { DEFAULTS, buildCeiling, buildScope, type ScopeName } from "../core/scopes.js";
+import { loadAgentConfig, loadCeiling, loadCeilingHistory, loadDelegation, loadHistory, saveCeiling, saveDelegation, saveSetupCode, type CeilingRecord, type DelegationRecord } from "../core/store.js";
+import { agentDelegationAccount } from "../core/quest.js";
+import { accountDeployJson, ensureAgentDelegationAccount, type AccountDeploy } from "../core/quest-account.js";
+import { currentSetupCode } from "../core/setup-code.js";
 import { checkSignedDelegation } from "../core/verify.js";
 import { describeDelegation } from "../core/describe.js";
 
@@ -157,6 +170,9 @@ main(async () => {
   if (!agentCfg) fail("no_agent", "run provision-agent first (it creates the agent wallet the delegations are granted to)");
   const agent = agentCfg!.address;
 
+  // Quest variant: ceilings to the wallet's agent delegation account instead of direct delegations.
+  const viaFlag = args.flags["via-account"] !== undefined ? needAddress(args, "via-account") : null;
+
   log(`\nSetting up your own wallet on Intuition ${net.name} (chain ${net.chainId}) — agent ${agent}\n`);
   await assertDomain(client, net);
 
@@ -164,6 +180,11 @@ main(async () => {
   let scopes = (str(args, "scopes") ?? "positions,create").split(",").map((s) => s.trim()) as ScopeName[];
   for (const s of scopes) if (!["positions", "create", "gas"].includes(s)) fail("bad_argument", `unknown scope "${s}"`);
 
+  if (viaFlag) {
+    log(`These permissions go to your agent delegation account ${viaFlag}, not to the agent directly.`);
+    log("Only the agent's key can use them. The limits you set now are the ceiling; the day-to-day limits");
+    log("are then set from your Quest profile, and can only be tighter.\n");
+  }
   log("The agent will be able to act on Intuition for your account, within the limits you set now:");
   log("  positions — deposit into and withdraw from vaults; shares and withdrawn TRUST always go to your account.");
   log("              The limit counts TRUST deposited. Withdrawals aren't counted: the agent can withdraw any");
@@ -188,7 +209,7 @@ main(async () => {
     ? await choose("Max total TRUST the agent may spend creating atoms/triples (an amount, or 'unlimited'):", str(args, "cap-create"), interactive, undefined, capParser("cap-create"))
     : null;
   if (scopes.includes("create")) await confirmUnlimited("create", capCreate, interactive);
-  const expiryDays = await choose("Permissions expire after how many days (or 'none')?", str(args, "expiry-days"), interactive, String(DEFAULTS.expiryDays), daysParser);
+  const expiryDays = await choose("Permissions expire after how many days (or 'none')?", str(args, "expiry-days"), interactive, String(viaFlag ? DEFAULTS.ceilingExpiryDays : DEFAULTS.expiryDays), daysParser);
   const chainNow = Number((await client.getBlock({ blockTag: "latest" })).timestamp);
   const expiresAt = expiryDays === null ? null : chainNow + expiryDays * DAY;
 
@@ -224,11 +245,19 @@ main(async () => {
     const account = wallet.address;
     if (account.toLowerCase() === agent.toLowerCase()) fail("bad_argument", "your wallet cannot be the agent's wallet");
 
+    // Quest: the agent delegation account is derived from the wallet here, never taken from the flag.
+    const via = viaFlag ? (await agentDelegationAccount(account)).address : null;
+    if (viaFlag && via!.toLowerCase() !== viaFlag.toLowerCase())
+      fail("account_mismatch", `--via-account ${viaFlag} is not the agent delegation account of your wallet ${account} (that is ${via}) — nothing was signed. Copy the command again from your Quest profile, connected with this wallet.`, { wallet: account, expected: via, given: viaFlag });
+    if (via && (via.toLowerCase() === agent.toLowerCase() || via.toLowerCase() === account.toLowerCase())) fail("account_mismatch", "the agent delegation account cannot be the agent's wallet or your wallet");
+    /** Scopes signed as ceilings (wallet → agent delegation account). The gas refill is always direct. */
+    const isCeiling = (scope: ScopeName): scope is "positions" | "create" => via !== null && scope !== "gas";
+
     // What exactly will be signed: build the delegations now, then describe them from their caveats
     // (not from the flags) and refuse anything unsafe. Signed later, unchanged.
     const toSign = new Map<ScopeName, { d: Delegation; scopeSummary: ReturnType<typeof buildScope>["summary"] }>();
     for (const scope of scopes) {
-      const { caveats, summary: scopeSummary } = buildScope(scope, "b3", {
+      const o = {
         account,
         multiVault: net.multiVault,
         capWei: scope === "positions" ? capPositions : scope === "create" ? capCreate : null,
@@ -237,17 +266,19 @@ main(async () => {
         gasPeriodAmountWei: gasAmount ?? undefined,
         gasPeriodSeconds: gasDays * DAY,
         now: chainNow,
-      });
-      toSign.set(scope, { d: { delegate: agent, delegator: account, authority: FRAMEWORK.rootAuthority, caveats, salt: randomSalt(), signature: "0x" }, scopeSummary });
+      };
+      const { caveats, summary: scopeSummary } = isCeiling(scope) ? buildCeiling(scope, o) : buildScope(scope, "b3", o);
+      toSign.set(scope, { d: { delegate: isCeiling(scope) ? via! : agent, delegator: account, authority: FRAMEWORK.rootAuthority, caveats, salt: randomSalt(), signature: "0x" }, scopeSummary });
     }
     const titles: Record<ScopeName, string> = { positions: "Deposit and withdraw", create: "Create atoms and claims", gas: "Gas refill" };
     log(`\n══ You are about to sign ${toSign.size} permission(s) on Intuition ${net.name} ══`);
     log(`Your wallet: ${account}`);
+    if (via) log(`Your agent delegation account: ${via}  (an account only your wallet owns)`);
     log(`Agent:       ${agent}  (the only one who can use them)\n`);
     const problems: string[] = [];
     for (const [scope, { d }] of toSign) {
-      const desc = describeDelegation(d, { account, agent, multiVault: net.multiVault });
-      log(`• ${titles[scope]}`);
+      const desc = describeDelegation(d, { account, agent, multiVault: net.multiVault, ...(isCeiling(scope) ? { via: via! } : {}) });
+      log(`• ${titles[scope]}${isCeiling(scope) ? " — ceiling" : ""}`);
       for (const l of desc.lines) log(`    ${l}`);
       for (const p of desc.problems) problems.push(`${titles[scope]}: ${p}`);
     }
@@ -270,17 +301,17 @@ main(async () => {
     const currentOther = new Map(
       (["positions", "create", "gas"] as const)
         .filter((sc) => !resigned.has(sc))
-        .map((sc) => [loadDelegation(net.chainId, account, sc)?.delegationHash.toLowerCase(), sc] as const)
+        .flatMap((sc) => [loadDelegation(net.chainId, account, sc), sc === "gas" ? null : loadCeiling(net.chainId, account, sc)].map((r) => [r?.delegationHash.toLowerCase(), sc] as const))
         .filter((e): e is readonly [string, "positions" | "create" | "gas"] => Boolean(e[0])),
     );
-    const earlier = (await stillValid(client, loadHistory(net.chainId, account).filter((r) => r.path === "b3"))).filter(
-      (r) => willUpgrade || !currentOther.has(r.delegationHash.toLowerCase()),
-    );
+    // Direct delegations and Quest ceilings: both are signed by this wallet and revoked the same way.
+    const onRecord: (DelegationRecord | CeilingRecord)[] = [...loadHistory(net.chainId, account).filter((r) => r.path === "b3"), ...loadCeilingHistory(net.chainId, account)];
+    const earlier = (await stillValid(client, onRecord)).filter((r) => willUpgrade || !currentOther.has(r.delegationHash.toLowerCase()));
     let doRevoke = false;
     if (earlier.length) {
       log(`\n${earlier.length} earlier permission(s) of this account are still valid on-chain${willUpgrade ? " or would be revived by the upgrade" : ""}:`);
       for (const r of earlier)
-        log(`  ${r.scope} ${r.delegationHash.slice(0, 10)}… cap ${r.summary.capWei ? fmt(BigInt(r.summary.capWei)) + " TRUST" : "UNLIMITED"}, ${r.summary.expiresAt ? "expires " + new Date(r.summary.expiresAt * 1000).toISOString() : "no expiry"}${currentOther.has(r.delegationHash.toLowerCase()) ? " (currently in use — you would need to sign it again)" : ""}`);
+        log(`  ${r.kind === "ceiling" ? "ceiling " : ""}${r.scope} ${r.delegationHash.slice(0, 10)}… cap ${r.summary.capWei ? fmt(BigInt(r.summary.capWei)) + " TRUST" : "UNLIMITED"}, ${r.summary.expiresAt ? "expires " + new Date(r.summary.expiresAt * 1000).toISOString() : "no expiry"}${currentOther.has(r.delegationHash.toLowerCase()) ? " (currently in use — you would need to sign it again)" : ""}`);
       doRevoke = interactive
         ? ["y", "yes"].includes((await ask("Revoke them? Recommended (your account pays a tiny fee) (yes/no)", "yes")).toLowerCase())
         : bool(args, "revoke-previous");
@@ -290,10 +321,10 @@ main(async () => {
     let revokeResults: Record<string, string> = {};
     let sponsoredFees: string | null = null;
     const revokeEarlier = async (reserveAgentWei: bigint, noGasNext: string) => {
-      const r = await revokeFromAccount(client, net, wallet, earlier, { reserveAgentWei, noGasNext });
+      const r = await revokeFromAccount(client, net, wallet, earlier as Revocable[], { reserveAgentWei, noGasNext });
       revokeResults = r.results;
       sponsoredFees = r.sponsored;
-      revokedPrevious = earlier.filter((e) => (r.results[`${e.scope}:${e.delegationHash.slice(0, 10)}`] ?? "").startsWith("revoked")).map((e) => e.delegationHash);
+      revokedPrevious = earlier.filter((e) => (r.results[revokeKey(e)] ?? "").startsWith("revoked")).map((e) => e.delegationHash);
       log(`  revoked ${revokedPrevious.length} of ${earlier.length}`);
       return r.failed;
     };
@@ -319,15 +350,12 @@ main(async () => {
       if (!v.hashMatchesChain) fail("verify_failed", `${scope}: local struct hash differs from DelegationManager.getDelegationHash`);
       if (v.ecdsaSigner?.toLowerCase() !== account.toLowerCase()) fail("verify_failed", `${scope}: signature does not recover to ${account}`);
       if (!v.erc1271Ok) fail("verify_failed", `${scope}: ${account}.isValidSignature rejected the signature`);
-      const rec: DelegationRecord = {
-        version: 1,
-        kind: "delegation",
-        path: "b3",
-        scope,
+      const common = {
+        version: 1 as const,
+        path: "b3" as const,
         chainId: net.chainId,
         account,
         delegator: account,
-        delegate: agent,
         delegationManager: FRAMEWORK.delegationManager,
         delegationHash: delegationHash(d),
         permissionContext: permissionContext([d]),
@@ -335,8 +363,22 @@ main(async () => {
         delegation: toJson(d),
         createdAt: new Date().toISOString(),
       };
+      if (isCeiling(scope)) {
+        const rec: CeilingRecord = { ...common, kind: "ceiling", scope, delegate: via!, agent };
+        saved[scope] = { file: saveCeiling(rec), hash: rec.delegationHash, ceiling: true };
+        log(`  ✓ ${scope} ceiling signed and verified`);
+        continue;
+      }
+      const rec: DelegationRecord = { ...common, kind: "delegation", scope, delegate: agent };
       saved[scope] = { file: saveDelegation(rec), hash: rec.delegationHash };
       log(`  ✓ ${scope} signed and verified`);
+    }
+
+    // Quest: the setup code carries every current ceiling of this wallet (also ones signed in an earlier run).
+    let setup: { code: string; file: string; scopes: string[] } | null = null;
+    if (via) {
+      const built = await currentSetupCode(client, net, account, agent);
+      setup = { code: built.code, file: saveSetupCode(net.chainId, account, built.code), scopes: built.scopes };
     }
 
     // 5. Without an upgrade, replaced delegations are revoked now that their successors are saved.
@@ -350,12 +392,23 @@ main(async () => {
       }
     }
 
+    // 6. Quest: create the agent delegation account, from the agent's wallet — last, so that the agent's
+    //    gas first serves the revocations above. The member's wallet may be refused by the chain for a
+    //    while right after its upgrade, so the Quest profile can't be relied on to do it. The ceilings
+    //    are signed and saved at this point: a failure is reported, never fatal.
+    let deploy: AccountDeploy | null = null;
+    if (via) {
+      log("\n▸ Agent delegation account");
+      deploy = await ensureAgentDelegationAccount(client, net, account, () => agentWalletClient(net));
+      log(deploy.deployed ? (deploy.deployTx ? `  ✓ created in ${deploy.deployTx} (paid by the agent)` : "  ✓ already created") : `  could not be created now: ${deploy.failure} — your agent will try again`);
+    }
+
     // From on-chain state, so scopes revoked by an earlier, aborted run are reported too.
     const scopesNowWithoutDelegation: string[] = [];
     for (const sc of ["positions", "create", "gas"] as const) {
       if (resigned.has(sc)) continue;
-      const cur = loadDelegation(net.chainId, account, sc);
-      if (cur && (await stillValid(client, [cur])).length === 0) scopesNowWithoutDelegation.push(sc);
+      const cur = [loadDelegation(net.chainId, account, sc), sc === "gas" ? null : loadCeiling(net.chainId, account, sc)].filter((r) => r !== null);
+      if (cur.length && (await stillValid(client, cur)).length === 0) scopesNowWithoutDelegation.push(sc);
     }
     if (scopesNowWithoutDelegation.length) log(`  No active permission left for: ${scopesNowWithoutDelegation.join(", ")} — run sign-eoa --scopes ${scopesNowWithoutDelegation.join(",")} to grant it again.`);
     log(wallet.ephemeral ? "\nDone. Your key was only held in a temporary vault, now deleted.\n" : "\nDone.\n");
@@ -368,7 +421,15 @@ main(async () => {
       if (revokedPrevious.length) say(`  Revoked ${revokedPrevious.length} earlier permission(s).`);
       if (earlier.length - revokedPrevious.length > 0) say(`  ${earlier.length - revokedPrevious.length} earlier permission(s) are still valid — run revoke to cancel them.`);
       if (scopesNowWithoutDelegation.length) say(`  No active permission left for: ${scopesNowWithoutDelegation.join(", ")}.`);
-      say(`  Back in the chat, tell your agent it's done.`);
+      if (setup) {
+        if (deploy?.deployed) say(deploy.deployTx ? `  Your agent delegation account ${deploy.address} was created (paid by the agent): ${net.explorer}/tx/${deploy.deployTx}` : `  Your agent delegation account ${deploy.address} already exists.`);
+        else if (deploy) say(`  Your agent delegation account ${deploy.address} could not be created now (${deploy.failure}). Your agent will try again.`);
+        say(`\n  Next: back in the chat, tell your agent it's done. It opens your Quest profile in your browser:`);
+        say(`  set your day-to-day limits there and sign with your wallet. Your agent gets them back by itself —`);
+        say(`  there is nothing to copy or paste.`);
+        say(`  (Your setup is saved in ${setup.file.replace(homedir(), "~")}. It holds no key: only your agent delegation`);
+        say(`  account can use it, and only your wallet owns that account.)`);
+      } else say(`  Back in the chat, tell your agent it's done.`);
       return;
     }
     out({
@@ -377,6 +438,7 @@ main(async () => {
       path: "b3",
       account,
       agent,
+      ...(via && setup && deploy ? { via: "agent-delegation-account", ...accountDeployJson(deploy), setupCode: setup.code, setupCodeFile: setup.file, setupCodeScopes: setup.scopes } : {}),
       upgrade,
       delegations: saved,
       previousStillValid: earlier.length - revokedPrevious.length,
@@ -386,6 +448,7 @@ main(async () => {
       ...(sponsoredFees ? { feesSponsoredByAgent: sponsoredFees } : {}),
       keyHandling: wallet.ephemeral ? "temporary vault, deleted" : `OWS wallet "${wallet.name}" — still imported`,
       ...(wallet.ephemeral ? {} : { next: `the user deletes the imported key: ows wallet delete --wallet ${wallet.name} --confirm` }),
+      ...(setup ? { nextQuest: "the agent runs await-link --chain …: it opens the member's Quest profile with this setup, the member sets the day-to-day limits there and signs, and the limits come back to the agent (fallback when the browser cannot reach the agent: setup-code, then import-link)" } : {}),
     });
   });
 });

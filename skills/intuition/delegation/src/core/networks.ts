@@ -13,6 +13,8 @@ export type Network = {
   caip2: string;
   rpc: string;
   explorer: string;
+  /** Read-only GraphQL endpoint of the indexer (reference/network-config.md). */
+  graphql: string;
   multiVault: Address;
   chain: Chain;
 };
@@ -22,6 +24,7 @@ const make = (
   chainId: number,
   rpc: string,
   explorer: string,
+  graphql: string,
   multiVault: Address,
   label: string,
   symbol: string,
@@ -31,6 +34,7 @@ const make = (
   caip2: `eip155:${chainId}`,
   rpc,
   explorer,
+  graphql,
   multiVault,
   chain: defineChain({
     id: chainId,
@@ -47,6 +51,7 @@ export const NETWORKS: Record<NetworkName, Network> = {
     1155,
     "https://rpc.intuition.systems/http",
     "https://explorer.intuition.systems",
+    "https://mainnet.intuition.sh/v1/graphql",
     "0x6E35cF57A41fA15eA0EaE9C33e751b01A784Fe7e",
     "Intuition",
     "TRUST",
@@ -56,6 +61,7 @@ export const NETWORKS: Record<NetworkName, Network> = {
     13579,
     "https://testnet.rpc.intuition.systems/http",
     "https://testnet.explorer.intuition.systems",
+    "https://testnet.intuition.sh/v1/graphql",
     "0x2Ece8D4dEdcB9918A398528f3fa4688b1d2CAB91",
     "Intuition Testnet",
     "tTRUST",
@@ -73,6 +79,8 @@ export const FRAMEWORK = {
   entryPoint: "0x0000000071727De22E5E9d8BAf0edAc6f37da032" as Address,
   simpleFactory: "0x69Aa2f9fe1572F1B640E1bbc512f5c3a734fc77c" as Address,
   hybridDeleGatorImpl: "0x48dBe696A4D990079e039489bA2053B36E8FFEC4" as Address,
+  /** Implementation of the Quest delegation account (a MultiSigDeleGator, threshold 1). */
+  multiSigDeleGatorImpl: "0x56a9EdB16a0105eb5a4C54f4C062e2868844f3A7" as Address,
   eip7702StatelessDeleGatorImpl: "0x63c0c19a282a1B52b07dD5a65b58948A07DAE32B" as Address,
   rootAuthority: "0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff" as `0x${string}`,
   enforcers: {
@@ -103,4 +111,9 @@ export function resolveNetwork(name: string | undefined): Network {
 /** RPC override, e.g. an anvil fork in tests: INTUITION_RPC_URL=http://127.0.0.1:8545 */
 export function rpcUrl(net: Network): string {
   return env("INTUITION_RPC_URL") || net.rpc;
+}
+
+/** GraphQL override, e.g. a stand-in indexer in tests: INTUITION_GRAPHQL_URL=http://127.0.0.1:9000/graphql */
+export function graphqlUrl(net: Network): string {
+  return env("INTUITION_GRAPHQL_URL") || net.graphql;
 }

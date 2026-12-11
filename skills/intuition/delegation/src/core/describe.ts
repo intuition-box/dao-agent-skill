@@ -8,8 +8,9 @@ import { FRAMEWORK } from "./networks.js";
 import { CREATE_FOR_METHODS, CREATE_METHODS, POSITION_METHODS } from "./scopes.js";
 
 const E = FRAMEWORK.enforcers;
-const SELECTOR_NAMES = new Map(
-  [...POSITION_METHODS, ...CREATE_METHODS, ...CREATE_FOR_METHODS].map((m) => [toFunctionSelector(`function ${m}`), m.split("(")[0]!] as const),
+/** 4-byte selector → MultiVault function name, for every method a scope can allow. */
+export const SELECTOR_NAMES = new Map<string, string>(
+  [...POSITION_METHODS, ...CREATE_METHODS, ...CREATE_FOR_METHODS].map((m) => [toFunctionSelector(`function ${m}`) as string, m.split("(")[0]!] as const),
 );
 /** Methods whose first argument decides who gets the value: they must be pinned to the user. */
 const MUST_PIN = new Set(["deposit", "depositBatch", "redeem", "redeemBatch", "createAtomsFor", "createTriplesFor"]);
@@ -19,13 +20,21 @@ const date = (unix: bigint) => new Date(Number(unix) * 1000).toISOString().repla
 
 export type Description = { lines: string[]; problems: string[] };
 
-export function describeDelegation(d: Delegation, ctx: { account: Address; agent: Address; multiVault: Address }): Description {
+/**
+ * `ctx.via` set = Quest ceiling mode: the delegation must be granted to that agent delegation account
+ * (derived by the caller from the wallet) and MUST carry a redeemer restriction naming exactly the agent.
+ * Without `via` the delegation must be granted to the agent directly, as before.
+ */
+export function describeDelegation(d: Delegation, ctx: { account: Address; agent: Address; multiVault: Address; via?: Address }): Description {
   const lines: string[] = [];
   const problems: string[] = [];
   const name = (a: string) =>
     same(a, ctx.multiVault) ? "the Intuition MultiVault" : same(a, ctx.agent) ? "the agent's wallet" : same(a, ctx.account) ? "your wallet" : a;
 
-  if (!same(d.delegate, ctx.agent)) problems.push(`it is granted to ${d.delegate}, not to the agent ${ctx.agent}`);
+  if (ctx.via) {
+    if (same(ctx.via, ctx.agent) || same(ctx.via, ctx.account)) problems.push("the agent delegation account cannot be the agent's wallet or your wallet");
+    if (!same(d.delegate, ctx.via)) problems.push(`it is granted to ${d.delegate}, not to your agent delegation account ${ctx.via}`);
+  } else if (!same(d.delegate, ctx.agent)) problems.push(`it is granted to ${d.delegate}, not to the agent ${ctx.agent}`);
   if (!same(d.delegator, ctx.account)) problems.push(`it is signed for ${d.delegator}, not your wallet ${ctx.account}`);
   if (!same(d.authority, FRAMEWORK.rootAuthority)) problems.push("it is not a root delegation");
   if (!d.caveats.length) problems.push("it has NO restrictions at all");
@@ -37,6 +46,7 @@ export function describeDelegation(d: Delegation, ctx: { account: Address; agent
   let total: bigint | null = null;
   let periodic: { amount: bigint; seconds: bigint } | null = null;
   let until: bigint | null = null;
+  let redeemers: string[] | null = null;
 
   for (const c of d.caveats) {
     const t = c.terms.slice(2);
@@ -53,7 +63,19 @@ export function describeDelegation(d: Delegation, ctx: { account: Address; agent
     } else if (same(c.enforcer, E.nativeTokenTransferAmount)) total = BigInt("0x" + t);
     else if (same(c.enforcer, E.nativeTokenPeriodTransfer)) periodic = { amount: BigInt("0x" + t.slice(0, 64)), seconds: BigInt("0x" + t.slice(64, 128)) };
     else if (same(c.enforcer, E.timestamp)) until = BigInt("0x" + t.slice(32, 64));
-    else problems.push(`unknown restriction ${c.enforcer}`);
+    else if (ctx.via && same(c.enforcer, E.redeemer)) {
+      if (redeemers !== null) problems.push("the restriction on who can use it appears twice");
+      if (t.length === 0 || t.length % 40 !== 0) problems.push("the restriction on who can use it has an unexpected shape");
+      redeemers = (t.match(/.{40}/g) ?? []).map((x) => getAddress("0x" + x));
+    } else problems.push(`unknown restriction ${c.enforcer}`);
+  }
+
+  if (ctx.via) {
+    lines.push(`This permission goes to your agent delegation account ${ctx.via} — an account only your wallet owns — not to the agent directly.`);
+    if (redeemers === null) problems.push("it does NOT restrict who can use it to the agent's key");
+    else if (redeemers.length !== 1 || !same(redeemers[0]!, ctx.agent)) problems.push(`it can be used by ${redeemers.join(", ") || "nobody"}, not only by the agent ${ctx.agent}`);
+    else lines.push(`Only the agent's key (${ctx.agent}) can use it.`);
+    lines.push("The day-to-day limits are then set from your Quest profile. They can only be tighter than the limits below.");
   }
 
   if (!targets.length) problems.push("it doesn't restrict which contract the agent may call");

@@ -59,6 +59,20 @@ export function agentWalletClient(net: Network): { client: WalletClient; address
 }
 
 /**
+ * The agent's own key signs an EIP-712 document (Quest: a relay or a revocation of the member's delegation
+ * account, of which the agent key is a signer). The key stays in the OWS vault. Returns the 65-byte
+ * signature (v 27/28) and the agent's address; throws if the vault wallet is not the configured agent.
+ */
+export function agentSignTypedData(net: Network, json: string): { signature: Hex; address: Address } {
+  const name = agentWalletName();
+  const address = evmAddress(name);
+  const cfg = loadAgentConfig();
+  if (cfg && cfg.owsWallet === name && cfg.address.toLowerCase() !== address.toLowerCase()) throw new Error(`OWS wallet "${name}" is ${address}, but agent.json says ${cfg.address}`);
+  const r = ows.signTypedData(name, net.caip2, json, process.env.INTUITION_AGENT_PASSPHRASE, undefined, vaultPath());
+  return { signature: normalizeSignature(r.signature, r.recoveryId ?? undefined), address };
+}
+
+/**
  * A user wallet for B3 setup / revoke. Two ways in:
  *  - default: the script asks for the private key at a hidden terminal prompt and imports it into a
  *    throwaway OWS vault in a fresh temp directory, which is deleted when the script ends (even on error).

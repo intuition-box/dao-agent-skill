@@ -1,9 +1,12 @@
 /**
  * Agent actions under a stored delegation. The agent submits and pays gas; the call executes as the
- * delegator (B3: the user's EOA; B2: the user's smart account, crediting the EOA). Every action tops up
+ * delegator (B3: the user's EOA; B2: the user's smart account, crediting the EOA). Quest variant: the
+ * agent redeems the chain [working link, ceiling] and the call still executes as the user's EOA; with a
+ * ceiling but no working link the command returns `action_required` / `link_required`. Every action tops up
  * the agent's gas if needed, runs the authority gate and a simulation first; --dry-run stops after the
  * simulation.
  *
+ *   (every command takes --dry-run)
  *   run.mjs deposit        --chain C --account 0x… --term 0x… --assets 1.5 [--curve N] [--slippage 1]
  *   run.mjs withdraw       --chain C --account 0x… --term 0x… (--shares <wei> | --all) [--curve N] [--slippage 1]
  *   run.mjs create-atoms   --chain C --account 0x… --atom <ipfs://…|caip10:…> [--atom …] [--atom-hex 0x…] [--deposit <TRUST each>]
@@ -17,12 +20,12 @@
 import { encodeFunctionData, formatEther, getAddress, isHex, stringToHex, type Address, type Hex } from "viem";
 import { deleGatorAbi, multiVaultAbi } from "../core/abi.js";
 import { accountKind, publicClient } from "../core/client.js";
-import { bool, chainFlag, fail, fmt, main, multiFlag, needAddress, out, parseArgs, parseTrust, str, uintFlag } from "../core/cli.js";
+import { ActionRequired, bool, chainFlag, fail, fmt, main, multiFlag, needAddress, out, parseArgs, parseTrust, str, uintFlag } from "../core/cli.js";
 import { resolveNetwork } from "../core/networks.js";
 import { agentWalletClient } from "../core/ows.js";
-import { ensureAgentGas, runDelegated, sendRedeem, simulateRedeem } from "../core/redeem.js";
-import { loadBudget, loadDelegation, type BudgetPurpose, type DelegationRecord } from "../core/store.js";
-import { authorityGate, capUsage } from "../core/verify.js";
+import { ensureAgentGas, gateGrant, runGrant, sendRedeem, simulateRedeem, type Grant } from "../core/redeem.js";
+import { currentGrant, loadBudget, type BudgetPurpose, type CeilingRecord, type DelegationRecord } from "../core/store.js";
+import { capUsage, ceilingGate } from "../core/verify.js";
 import { hybridAccount } from "../core/hybrid.js";
 
 const op = process.argv[2];
@@ -37,26 +40,52 @@ main(async () => {
   const agent = agentWalletClient(net).address;
   const mv = net.multiVault;
 
-  /** Load the delegation for a scope and run the authority gate first, so its verdict (revoked, expired…) wins over balance errors. */
-  const need = async (scope: "positions" | "create" | "gas"): Promise<DelegationRecord> => {
-    const rec =
-      loadDelegation(net.chainId, account, scope) ??
+  /**
+   * What the agent redeems for a scope, plus the root record (`rec`: the direct delegation, or the Quest
+   * ceiling) that says who the delegator is and which methods the scope allows.
+   */
+  type Acting = { grant: Grant; rec: DelegationRecord | CeilingRecord };
+
+  /**
+   * Load the grant for a scope — a direct delegation, or the Quest chain [working link, ceiling] — and run
+   * the authority gate first, so its verdict (revoked, expired…) wins over balance errors.
+   */
+  const need = async (scope: "positions" | "create" | "gas"): Promise<Acting> => {
+    const cur =
+      currentGrant(net.chainId, account, scope) ??
       fail("no_delegation", `no "${scope}" delegation for ${account} on ${net.name} — prepare a transaction for the user to sign instead, or set up the agent to act for them first`);
-    const gate = await authorityGate(client, net, rec, agent);
-    if (!gate.ok) fail(`authority_${gate.code}`, gate.reason, { scope, account });
-    return rec;
+    if (cur.mode === "quest" && !cur.link) {
+      // The ceiling alone can't be redeemed by the agent. Its own verdict (revoked, expired…) still comes first.
+      const bad = await ceilingGate(client, net, cur.ceiling, agent);
+      if (bad) fail(`authority_${bad.code}`, bad.reason, { scope, account, via: cur.ceiling.delegate });
+      throw new ActionRequired(
+        "link_required",
+        `the "${scope}" permission for ${account} goes through their agent delegation account, and no working link is on record for it — run await-link: it opens the member's Quest profile, they set the limits there and sign, and the limits come back to the agent`,
+        { chain: net.name, scope, account, agentDelegationAccount: cur.ceiling.delegate, next: `node <skill>/delegation/run.mjs await-link --chain ${net.name} --account ${account}   (fallback when the browser cannot reach the agent: setup-code, then import-link --code <link code>)` },
+      );
+    }
+    const grant: Grant = cur.mode === "quest" ? { mode: "quest", ceiling: cur.ceiling, link: cur.link! } : cur;
+    await gateGrant(client, net, grant, agent);
+    return { grant, rec: grant.mode === "quest" ? grant.ceiling : grant.rec };
   };
 
   /** Who pays the TRUST: the delegator (EOA in B3, smart account in B2). Checked after any gas refill. */
-  const assertFunds = async (rec: DelegationRecord, value: bigint) => {
+  const assertFunds = async ({ grant, rec }: Acting, value: bigint) => {
     const bal = await client.getBalance({ address: rec.delegator });
     if (bal < value)
       fail("insufficient_funds", `${rec.path === "b2" ? "smart account" : "account"} ${rec.delegator} has ${fmt(bal)} TRUST, needs ${fmt(value)}`, {
         fundHint: rec.path === "b2" ? "run `fund --to smart-account` (7715 budget) or ask the user to send TRUST to the smart account" : "ask the user to add TRUST to their account",
       });
-    const cap = await capUsage(client, rec);
-    if (cap && cap.spentWei + value > cap.capWei)
-      fail("cap_exceeded", `this would exceed the ${rec.scope} cap: spent ${fmt(cap.spentWei)} of ${fmt(cap.capWei)} TRUST`, { left: fmt(cap.capWei - cap.spentWei) });
+    // Quest: the ceiling and the working link each count their own spending; both must leave room.
+    const capped = grant.mode === "quest" ? ([[grant.ceiling, "ceiling "], [grant.link, "Quest profile "]] as const) : ([[rec, ""]] as const);
+    for (const [r, label] of capped) {
+      const cap = await capUsage(client, r);
+      if (cap && cap.spentWei + value > cap.capWei)
+        fail("cap_exceeded", `this would exceed the ${rec.scope} ${label}cap: spent ${fmt(cap.spentWei)} of ${fmt(cap.capWei)} TRUST`, {
+          left: fmt(cap.capWei - cap.spentWei),
+          ...(label ? { limit: label.trim() === "ceiling" ? "ceiling" : "link" } : {}),
+        });
+    }
   };
 
   /** Gas first, so the refill can't invalidate the balance checks and simulation that follow. */
@@ -89,7 +118,7 @@ main(async () => {
   };
 
   /** Creations: B3 and B2+createFor credit the EOA; B2 without createFor credits the smart account. */
-  const creationPlan = (rec: DelegationRecord, fnFor: "createAtomsFor" | "createTriplesFor") => {
+  const creationPlan = ({ rec }: Acting, fnFor: "createAtomsFor" | "createTriplesFor") => {
     const createFor = rec.summary.methods.some((m) => m.startsWith(fnFor));
     const creator = createFor || rec.path === "b3" ? account : rec.delegator;
     const extra = str(args, "deposit") ? parseTrust(str(args, "deposit")!, "--deposit") : 0n;
@@ -112,7 +141,7 @@ main(async () => {
       const minShares = withSlippage(shares);
       if (minShares === 0n) fail("zero_shares", "previewDeposit returns 0 shares for this amount");
       const data = encode("deposit", [account, termId, curveId, minShares]);
-      const r = await runDelegated(client, net, rec, agent, { target: mv, value: assets, data }, { dryRun });
+      const r = await runGrant(client, net, rec.grant, agent, { target: mv, value: assets, data }, { dryRun });
       return out({ ...strip(r), termId, curveId: curveId.toString(), receiver: account, expectedShares: shares.toString(), minShares: minShares.toString(), gasRefill: gas });
     }
 
@@ -128,7 +157,7 @@ main(async () => {
       const [assetsOut] = await client.readContract({ address: mv, abi: multiVaultAbi, functionName: "previewRedeem", args: [termId, curveId, shares] });
       const minAssets = withSlippage(assetsOut);
       const data = encode("redeem", [account, termId, curveId, shares, minAssets]);
-      const r = await runDelegated(client, net, rec, agent, { target: mv, value: 0n, data }, { dryRun });
+      const r = await runGrant(client, net, rec.grant, agent, { target: mv, value: 0n, data }, { dryRun });
       return out({ ...strip(r), termId, curveId: curveId.toString(), shares: shares.toString(), expectedAssets: formatEther(assetsOut), minAssets: formatEther(minAssets), receiver: account, gasRefill: gas });
     }
 
@@ -153,7 +182,7 @@ main(async () => {
       const gas = await gasFirst();
       await assertFunds(rec, value);
       const data = createFor ? encode("createAtomsFor", [account, atoms, assets]) : encode("createAtoms", [atoms, assets]);
-      const r = await runDelegated(client, net, rec, agent, { target: mv, value, data }, { dryRun });
+      const r = await runGrant(client, net, rec.grant, agent, { target: mv, value, data }, { dryRun });
       return out({ ...strip(r), termIds: ids, created: await verifyCreated(ids), creator, costEach: formatEther(cost), gasRefill: gas });
     }
 
@@ -183,7 +212,7 @@ main(async () => {
       const data = createFor
         ? encode("createTriplesFor", [account, cols[0], cols[1], cols[2], assets])
         : encode("createTriples", [cols[0], cols[1], cols[2], assets]);
-      const r = await runDelegated(client, net, rec, agent, { target: mv, value, data }, { dryRun });
+      const r = await runGrant(client, net, rec.grant, agent, { target: mv, value, data }, { dryRun });
       return out({ ...strip(r), termIds: ids, created: await verifyCreated(ids), creator, costEach: formatEther(cost), gasRefill: gas });
     }
 
@@ -221,7 +250,7 @@ main(async () => {
       const rec = await need("gas");
       const amount = parseTrust(str(args, "amount") ?? fail("missing_argument", "--amount <TRUST>"), "--amount");
       if (amount === 0n) fail("bad_argument", "--amount must be greater than 0");
-      const r = await runDelegated(client, net, rec, agent, { target: agent, value: amount, data: "0x" }, { dryRun });
+      const r = await runGrant(client, net, rec.grant, agent, { target: agent, value: amount, data: "0x" }, { dryRun });
       return out({ ...strip(r), to: agent, amount: fmt(amount) });
     }
 

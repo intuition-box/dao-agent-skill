@@ -24,6 +24,13 @@ export const deleGatorAbi = parseAbi([
   "function getNonce() view returns (uint256)",
 ]);
 
+/** HybridDeleGator views used to check the Quest agent delegation account (owner = the user's wallet, no passkey). */
+export const hybridAbi = parseAbi([
+  "function owner() view returns (address)",
+  "function getKeyIdHashesCount() view returns (uint256)",
+  "function isValidSignature(bytes32 hash, bytes signature) view returns (bytes4)",
+]);
+
 export const entryPointAbi = parseAbi([
   "struct PackedUserOperation { address sender; uint256 nonce; bytes initCode; bytes callData; bytes32 accountGasLimits; uint256 preVerificationGas; bytes32 gasFees; bytes paymasterAndData; bytes signature; }",
   "function handleOps(PackedUserOperation[] ops, address beneficiary)",
