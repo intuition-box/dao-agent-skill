@@ -29,6 +29,7 @@ const COMMANDS = {
   "await-link": ["src/bin/await-link.ts"],
   "quest-delegation": ["src/bin/quest-delegation.ts"],
   "quest-voices": ["src/bin/quest-voices.ts"],
+  "quest-agenda": ["src/bin/quest-agenda.ts"],
   "quest-relay": ["src/bin/quest-relay.ts"],
   "quest-delegate": ["src/bin/quest-delegate.ts"],
   caps: ["src/bin/caps.ts"],

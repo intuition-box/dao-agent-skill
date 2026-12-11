@@ -13,6 +13,8 @@
  *   $INTUITION_HOME/delegations/<chainId>/<account>/quest.json                 (Quest: the profile address the setup was opened at)
  *   $INTUITION_HOME/delegations/<chainId>/<account>/quest-voices.json          (Quest: the voices the member carries that
  *       were seen, and what the member answered about relaying each)
+ *   $INTUITION_HOME/delegations/<chainId>/<account>/quest-agenda.json          (Quest: the quests, entries and proposals
+ *       that were seen, and which of them the member was told about)
  *   $INTUITION_HOME/delegations/<chainId>/<account>/quest-relays.json          (Quest: the relays this agent signed for the
  *       member's delegation account)
  *   $INTUITION_HOME/delegations/<chainId>/<account>/quest-own-delegations.json (Quest: the delegations of the member's own
@@ -328,6 +330,27 @@ export const loadVoices = (chainId: number, account: Address): VoicesMemory => {
 export function saveVoices(chainId: number, account: Address, m: VoicesMemory): string {
   mkdirSync(dirFor(chainId, account), { recursive: true, mode: 0o700 });
   const p = voicesPath(chainId, account);
+  writePrivateAtomic(p, m);
+  return p;
+}
+
+/**
+ * What `quest-agenda` remembers. Keys: `entry:<triple id>`, `quest:<quest atom id>` (a quest with a session),
+ * `proposal:<quest atom id>`, lowercase. An item is new for the member until `toldAt` is set.
+ */
+export type AgendaItemMemory = { firstSeenAt: string; toldAt?: string };
+export type AgendaMemory = { version: 1; lastCheckedAt?: string; items: Record<string, AgendaItemMemory> };
+
+const agendaPath = (chainId: number, account: Address) => join(dirFor(chainId, account), "quest-agenda.json");
+
+export const loadAgenda = (chainId: number, account: Address): AgendaMemory => {
+  const m = readJson<AgendaMemory>(agendaPath(chainId, account));
+  return m && m.version === 1 && m.items && typeof m.items === "object" ? m : { version: 1, items: {} };
+};
+
+export function saveAgenda(chainId: number, account: Address, m: AgendaMemory): string {
+  mkdirSync(dirFor(chainId, account), { recursive: true, mode: 0o700 });
+  const p = agendaPath(chainId, account);
   writePrivateAtomic(p, m);
   return p;
 }

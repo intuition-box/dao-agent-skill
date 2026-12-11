@@ -50,6 +50,10 @@ Artifacts:
   published payload, shares and the relay plan held to the Quest app's own functions through
   `quest-voice-vectors.json` — regenerated with `quest-voice-vectors.gen.mjs`, bun and a checkout of the
   app; the allowlist of calls signed for the delegation account; the signer state; the memory of answers)
+- `skills/intuition/delegation/test/quest-agenda.test.ts` (Quest agenda, offline, with a stand-in indexer:
+  the app's schedule rules, competing schedules and the admin list's sources, nothing new, a new entry on
+  a quest the member voted in, quests closing without a vote, the order of priorities, the memory of what
+  was seen and told across runs)
 - `skills/intuition/delegation/test/e2e-b3.ts`, `skills/intuition/delegation/test/e2e-b2.ts`
 - `skills/intuition/delegation/test/e2e-quest.ts` (Quest variant: ceilings, the agent delegation account
   created by the agent, setup / link codes, the `await-link` browser handoff with its detached listener,

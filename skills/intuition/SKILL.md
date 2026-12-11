@@ -40,17 +40,35 @@ Only then plan the write itself.
 vote, a member nomination, https://quest.dao.intuition.box), read `reference/quest-ontology.md` first: it
 gives the exact claims the app reads and writes, and which ones only count when an admin backs them.
 
-**If a Quest setup exists** (the member set up their agent from a Quest profile), **run the voices check
-once at the start of every interaction**, whatever the member asked:
-`node <skill>/delegation/run.mjs quest-voices --chain testnet` (read-only; `no_ceiling` or
-`quest_not_deployed` → there is nothing to check, say nothing).
+**If a Quest setup exists** (the member set up their agent from a Quest profile), **run two checks once
+at the start of every interaction**, whatever the member asked — both read-only; `no_ceiling` or
+`quest_not_deployed` → there is nothing to check, say nothing:
 
-- Nothing new (`new` and `outdated` empty) → **say nothing about it.**
-- New voices the member carries → tell them who delegated to them and ask **one** question — through the
-  interactive question tool, or in plain text, one decision per message — whether to relay them to their
-  delegates, naming the delegates. **Never relay without a yes.** A no is remembered
-  (`quest-relay --decline`) and not asked again unless their delegates change.
-- Then continue with what the member asked.
+1. `node <skill>/delegation/run.mjs quest-voices --chain testnet` — the voices the member carries.
+   - Nothing new (`new` and `outdated` empty) → **say nothing about it.**
+   - New voices the member carries → tell them who delegated to them and ask **one** question — through
+     the interactive question tool, or in plain text, one decision per message — whether to relay them to
+     their delegates, naming the delegates. **Never relay without a yes.** A no is remembered
+     (`quest-relay --decline`) and not asked again unless their delegates change.
+2. `node <skill>/delegation/run.mjs quest-agenda --chain testnet` — the open quests, their entries, the
+   member's own votes, and what they have not been told yet (`operations/quest-agenda.md`).
+   - `new` empty → **say nothing about quests** unless they asked.
+   - `new` not empty (an entry someone submitted, a quest that opened, a proposal) → **mention it
+     briefly even when the member asked something else**: one or two sentences — the title, who
+     submitted it, the link, the deadline — then do what they asked. Do not derail their request. Once
+     your message says it, record it with the `toldCommand` of the output (`--told <checkedAt>`); a read
+     alone never marks anything as told, so news you did not pass on comes back at the next check.
+
+Then continue with what the member asked.
+
+**When the member asks "what's next", "anything to do", "what's new", where they stand, or anything
+about a quest, an entry, a deadline or their votes: run `quest-agenda` again, fresh, and lead with its
+`priorities`, in order, each with its deadline** — new entries on quests they already vote in first.
+**Never answer about quests, entries or votes from earlier in the conversation: re-read.** Other
+members submit entries and vote while you talk; what you read an hour ago, or wrote in a summary, is
+stale. If the read fails, say you could not read the quests just now; do not fall back on memory. Do
+not replace the command with your own queries: it applies the app's rules for which quest is open and
+which schedule counts, and says which admin list it used.
 
 **If the member tells you who should vote with their voice** ("delegate 1 TRUST per quest: 60 % to
 0xA…, 40 % to 0xB…"), or to change or remove their delegates: `quest-delegate`
@@ -263,6 +281,7 @@ operations/                       (Path B: writes — run session setup first)
   delegation-setup-b3.md          B3: user's EOA upgraded (EIP-7702) and delegations signed with OWS
   agent-setup-quest.md            Quest variant of B3: ceiling signed with OWS, day-to-day limits set in the Quest profile (opened by await-link)
   quest-delegation.md             Quest vote delegation: check the voices the member carries, the signer step, relay them with their yes, set the member's own delegates on their instruction
+  quest-agenda.md                 Quest agenda: the open quests, their entries and the member's votes, what is new, what comes first — read fresh every time
   revoke-delegation.md            Revoke delegations (always done by the user)
 
 reference/ (delegated writes)
@@ -504,6 +523,7 @@ To perform a write, open the corresponding operation file and follow its steps e
 | Redeem from multiple vaults | `operations/batch-redeem.md` | No — `value = 0` |
 | Delegate deposit/redemption (receiver ≠ sender) | `operations/approve.md` | No — `value = 0` |
 | Act as the user under a delegation (B2/B3) | `operations/delegated-write.md` | Agent sends `redeemDelegations` with `value = 0`; the TRUST comes from the delegator |
+| Quest: what is open, new entries, the member's votes, "what's next" (read-only) | `operations/quest-agenda.md` | No — nothing is sent |
 | Quest: voices the member carries, relaying them | `operations/quest-delegation.md` | No — a relay is a signature; revoking one costs the agent gas |
 | Quest: set, change or remove the member's own delegates (on their instruction) | `operations/quest-delegation.md` → step 5 | No — a delegation is a signature; revoking one costs the agent gas. The delegates' votes are paid from the member's voting account, up to the cap per quest |
 | Set up / revoke delegation | `operations/delegation-setup-b2.md`, `operations/delegation-setup-b3.md`, `operations/agent-setup-quest.md` (prompt from a Quest profile), `operations/revoke-delegation.md` | — |

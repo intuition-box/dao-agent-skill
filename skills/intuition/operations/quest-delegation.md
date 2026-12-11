@@ -119,7 +119,22 @@ When `blockedBy` is `signer_required`:
 3. Run `quest-delegation` again: `agentIsSigner: true`, `canRelay: true`.
 
 The skill never adds, removes or replaces a signer, and never changes the threshold: only the member
-does, from their profile. To take the agent out again: the same card, remove the signer.
+does, from their profile. To take the agent out again: the same card, "Remove my agent as a signer".
+
+**What removing the agent does — say it exactly, do not reassure.** A delegation or a relay counts only
+while the key that signed it is a signer of the delegation account (the account checks the signature
+again every time it is used). So once the agent is removed, **everything the agent key signed for the
+account stops counting**: the delegates the member set through you (`quest-delegate`) no longer carry
+their voice, and the voices you relayed (`quest-relay`) are no longer passed on. They are not revoked,
+but they are not valid until **the member signs them again from their browser** — the profile lists
+them to re-sign. What the member signed themselves in the profile
+(with their browser key) is not affected. Never tell a member that their delegates "stay in place"
+after removing the agent: those set by the agent do not. If they ask what they would lose, list it:
+`quest-voices` shows their delegates (`delegates`) and the relays (`voices[].relayedTo`); the ones this
+agent signed are in `quest-own-delegations.json` and `quest-relays.json` (below). (Quest ADR 0105: removing the agent "is the
+removal of a lost key: what the agent signed stops counting and is re-signed as ADR 0094 says"; the
+profile's own confirmation reads "What your agent signed for this account stops counting: delegations
+and relays it signed need a new signature.")
 
 | `blockedBy` | What it means, what to do |
 |---|---|
@@ -376,6 +391,8 @@ If the member asks for one of these, say it is done in their Quest profile and g
 Under `~/.intuition/delegations/<chainId>/<wallet>/` (no keys):
 
 - `quest.json` — the Quest profile address;
+- `quest-agenda.json` — per entry, quest and proposal: when it was first seen and when the member was
+  told (`operations/quest-agenda.md`);
 - `quest-voices.json` — per carried voice: `owner`, `from`, `firstSeenAt`, the member's `answer`
   (`relayed` / `declined`) with `answeredAt`, `declinedAt` or `relayedAt`, and the delegates they had
   when they answered;

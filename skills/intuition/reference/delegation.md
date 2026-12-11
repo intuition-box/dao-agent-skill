@@ -79,6 +79,8 @@ background. (`await-link` is not an exception: it starts its own background list
 | `setup-code --chain C [--account <user EOA>]` | agent, fallback | Quest: the setup code (`setupCode`), rebuilt from the stored ceilings, for the member to paste in their Quest profile when the browser cannot reach the agent |
 | `import-link --chain C --code <link code>` (or `--code-file <path>`) | agent, fallback, when the member pastes a link code | Quest: the same checks and storage as the `await-link` listener (replaces the current link of each scope) |
 | `quest-voices --chain C [--account <user EOA>]` | agent, **once at the start of every interaction** with a member who has a Quest setup | Quest, read-only: the voices the member carries (verified), which are new, their delegates and shares, whether the agent key can sign (`operations/quest-delegation.md`) |
+| `quest-agenda --chain C [--account <user EOA>] [--quest-url U] [--admins 0x…,0x…]` | agent, **at the start of every interaction** with `quest-voices`, and again whenever the member asks what is next, new or open | Quest, read-only: the open quests with their end and every entry, the member's own votes, proposals, membership, which admin list decided the schedules, what is new and the `priorities` (`operations/quest-agenda.md`) |
+| `quest-agenda --chain C [--account <user EOA>] --told <checkedAt>` | agent, once it told the member what that read listed as new | Quest: records it (local memory only) |
 | `quest-delegation --chain C [--account <user EOA>] [--quest-url U]` | agent | Quest, read-only: the member's delegation account, its signers and threshold, whether the agent key is a signer; when not, what to ask the member |
 | `quest-relay --chain C --voice H… \| --all-new [--dry-run]` | agent, only with the member's yes | Quest: relays carried voices to all the member's delegates at their shares — signed by the agent key for the member's delegation account, published by the Quest publisher |
 | `quest-relay --chain C --decline --voice H…` | agent, on the member's no | Quest: remembers the no (local memory only) |
@@ -104,7 +106,7 @@ machines), `OWS_VAULT_PATH` (custom OWS vault), `INTUITION_RPC_URL` (RPC overrid
 Local state (no keys): `agent.json`, `delegations/<chainId>/<account>/<scope>.json` (current),
 `…/history/<scope>-<hash>.json` (every delegation ever signed, so replaced ones stay revocable),
 `…/budget-7715-<smart-account|gas>.json`; Quest: `…/ceiling-<scope>.json`, `…/link-<scope>.json`,
-`…/history/{ceiling,link}-<scope>-<hash>.json`, `…/quest-setup-code.txt`, `…/quest-handoff.json` (+ `.log`; the state of the `await-link` listener), `…/quest.json` (the Quest profile address), `…/quest-voices.json` (carried voices seen and what the member answered), `…/quest-relays.json` (relays the agent key signed), `…/quest-own-delegations.json` (delegations of the member's own voice the agent key signed). Changing the agent wallet (`provision-agent --name other`)
+`…/history/{ceiling,link}-<scope>-<hash>.json`, `…/quest-setup-code.txt`, `…/quest-handoff.json` (+ `.log`; the state of the `await-link` listener), `…/quest.json` (the Quest profile address), `…/quest-voices.json` (carried voices seen and what the member answered), `…/quest-agenda.json` (quests, entries and proposals seen, and which the member was told about), `…/quest-relays.json` (relays the agent key signed), `…/quest-own-delegations.json` (delegations of the member's own voice the agent key signed). Changing the agent wallet (`provision-agent --name other`)
 makes every existing delegation unusable (`authority_wrong_delegate`) — set up again.
 
 ## Scopes
@@ -386,6 +388,16 @@ you to set their delegates, say it before the confirmation.
 What stays at risk — the member should know: whoever controls the agent's OWS wallet holds a signer of
 the account, with the powers above. On a machine in doubt: remove the agent from the signers in the
 profile; if the wallet is no longer a signer, "Revoke everything".
+
+**Removing the agent from the signers undoes what it signed.** The account accepts a delegation or a
+relay only while the key that signed it is one of its signers. Once the agent is removed, the
+delegations of the member's voice and the relays the agent key signed **stop counting** — the delegates
+set through the agent no longer vote with the member's voice, relayed voices are no longer passed on —
+until the member signs them again from their browser (the profile lists them). What the member's own
+browser key signed is unaffected. Tell the member this when they consider removing the agent; never
+say their delegates stay in place. Source: Quest ADR 0105 ("Remove my agent as a signer … is the
+removal of a lost key: what the agent signed stops counting and is re-signed as ADR 0094 says") and
+the profile's confirmation text (`apps/web/src/profile/control-dashboard.tsx`).
 
 How the publisher knows the agent: the Quest publisher endpoint reads the requester's address from a
 cookie (`bp-wallet`) and checks on chain that it is a signer of the relay's delegator account. The

@@ -17,9 +17,11 @@ member).
    (`counter_term_id`) is AGAINST. This holds for entries, proposals and nominations alike.
 3. **Some claims count only when an admin backs them** (schedule, reward, membership). An agent that
    creates one of these changes nothing. Do not create them unless the member is an admin and asks.
-   You cannot list the admins yourself: see "Admins" below.
+   The admins are not on the graph: see "Admins" below.
 4. **Never create a duplicate.** Search for the quest, entry or nomination first; if the claim exists,
    stake on it instead of creating it again.
+5. **Read fresh.** What is open, which entries exist and how the member voted change while you talk:
+   run `quest-agenda` (`operations/quest-agenda.md`) each time; never answer from an earlier read.
 
 ## The claims
 
@@ -69,14 +71,21 @@ On Intuition testnet (13579), for checking what the label search returns — sti
 
 ### Admins
 
-The skill cannot list the admins from the chain or the graph: nothing written there says who they are.
-The Quest app lists them on its **Members page, as "approvers"** (https://quest.dao.intuition.box).
+Nothing on the graph says who the admins are: the list is a setting the Quest app is built with
+(`VITE_QUEST_ADMINS`). The app shows it on its **Members page, as "approvers"**
+(`<quest site>/app/members`), and `quest-agenda` reads it from there: its output names the list it used
+(`admins.source`, `admins.addresses`). The `QuestVoteEnforcer` contract keeps a list of its own
+(`isAdmin(address)`), meant to be the same; on testnet in December 2026 it is not — the contract lists a
+wallet the app does not. `quest-agenda` uses the contract's list only when the site cannot be read, and
+then marks every date as assumed.
 
 So whenever an answer depends on who the admins are — is this quest scheduled or still a proposal, which
-of two schedules counts, is this account a member yet, does this reward count — do not guess from who
-staked or who created the claim. Say what you can see (the claim exists, these accounts hold shares on
-it) and that it counts only if one of them is an admin, which the member can check on the Members page;
-or ask the member for the admins' addresses and work from those for the session.
+of two schedules counts, is this account a member yet, does this reward count — take it from
+`quest-agenda` (`operations/quest-agenda.md`), which applies the app's rule and lists the schedules it
+ignored. Do not guess from who staked or who created the claim, and never pick between two schedules
+yourself. With `admins.source: "unknown"`, say what you can see (the claim exists, these accounts hold
+shares on it) and that it counts only if one of them is an admin, which the member can check on the
+Members page; or ask the member for the admins' addresses and pass them with `--admins`.
 
 ### Propose a quest
 
@@ -249,6 +258,11 @@ wants. An agent's stake approves only if the member it acts for is an admin.
 
 ## Reading
 
+**For what is open, a quest's entries and the member's votes, run `quest-agenda`**
+(`operations/quest-agenda.md`): it sends the queries below, applies the schedule and membership rules,
+and remembers what the member was told. The filters are here for what it does not cover (a past quest,
+every nomination) and for checking.
+
 Filters for `triples(where: …)` (see `reference/graphql-queries.md` for the query shape):
 
 ```graphql
@@ -288,6 +302,7 @@ Atlas: `reference/atlas-ontology.md`.
 | See the voices the member carries; relay them to their delegates; revoke those relays | the agent key as a signer of the member's delegation account (the check itself needs nothing) | none: `operations/quest-delegation.md` |
 | Choose delegates, revoke the member's own delegations, vote with a carried voice | — | not by the agent for now: done in the member's Quest profile |
 | Schedule a quest, set a reward, approve a member | an admin's wallet | not offered: do not attempt it for a non-admin |
-| Say who the admins are | — | not possible from the chain: the app's Members page lists them as "approvers" |
+| Say what is open, what is new, how the member voted | nothing (read-only) | none: `operations/quest-agenda.md` |
+| Say who the admins are | — | not on the graph: `quest-agenda` reads the "approvers" of the app's Members page and names the list it used |
 
 Before a write, tell the member which claim will be created or staked, on which side, and for how much.
