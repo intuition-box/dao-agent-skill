@@ -173,7 +173,8 @@ a terminal on it (your own wallet). Details: [reference/delegation.md](./referen
 
 Members of the Quest DAO app can instead paste the prompt from their Quest profile: the agent then sets up
 the own-wallet variant where the terminal step signs a ceiling and the day-to-day limits are set in the
-Quest profile ([operations/agent-setup-quest.md](./operations/agent-setup-quest.md)).
+Quest profile, which the agent opens for them and which sends the limits back to the agent — nothing to
+copy or paste ([operations/agent-setup-quest.md](./operations/agent-setup-quest.md)).
 
 ## Autonomous Mode
 

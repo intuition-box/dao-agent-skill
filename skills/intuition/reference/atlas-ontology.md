@@ -24,13 +24,16 @@ same session after a "no" or a "later".
 
 > People in the DAO choose their delegates partly from what others say about them. You know some of
 > these people. Would you like to say who you trust, who you have worked with, or what someone is good
-> at? It is public, it is yours to take back, and it helps others pick a delegate they can trust.
+> at? It is public, and it helps others pick a delegate they can trust. You can take it back yourself at
+> any time; I can do it for you only if your limits allow withdrawals.
 
-**Say where it lives.** These claims use the same data structure that Atlas (https://atlas.box) writes
-and reads. Tell the member, once they show interest or after the first write: they can open atlas.box
-with the same wallet to see what is said about people, check what was written for them, and add or
-change this information by hand there, without the agent. Offer it as another way to do the same thing,
-not as a step they must take.
+**Say where it lives — one short sentence, right after the question.** These claims use the same data
+structure that Atlas (https://atlas.box) writes and reads. Do not open with it, and do not wait for a
+later message either: in the same message, right after the invitation question, add one sentence —
+*"It is the same information https://atlas.box shows: you can also check it and add to it there with
+your wallet."* It is another way to do the same thing, not a step they must take. If they ask more:
+atlas.box, with the same wallet, shows what is said about people and what was written for them, and
+lets them add or change it by hand, without the agent.
 
 **Then let them talk.** They name a person and say what they know in their own words. You turn it into
 the claims below:
@@ -52,7 +55,9 @@ the claims below:
   each, with the amount, and write only what the member confirms.
 - Only what the member knows first-hand and says themselves. Do not suggest people, do not propose a
   claim they did not express, and never turn "I know him" into trust.
-- Say that it is public and signed by their wallet, and that they can take it back later.
+- Say that it is public and signed by their wallet, and that they can take it back themselves at any
+  time; you can do it for them only if their limits allow withdrawals (`status` → the `positions` limit
+  in force lists `redeem`).
 - Negative opinions: do not invite them. If the member wants to oppose an existing claim, do it only on
   an explicit request, and say it is as public as the rest.
 - Write on the session's network. Quest reads both networks, so a claim on either is seen.
@@ -136,7 +141,8 @@ Quest gives the skill `governance` first when it describes a delegate.
    If it exists, deposit FOR on it. Atlas deposits the triple cost unless the member chose more.
 4. To **oppose** a claim: withdraw the FOR position if there is one, then deposit on the
    counter-triple.
-5. To **take back** an attestation: redeem the whole position on the triple.
+5. To **take back** an attestation: redeem the whole position on the triple. Acting for a member, this
+   needs withdrawals allowed in their limits; otherwise they withdraw it themselves (atlas.box).
 
 Atlas batches these (`createAtoms`, `createTriples`, `depositBatch`, `redeemBatch`); one write per step
 is equivalent.

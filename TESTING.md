@@ -43,10 +43,13 @@ Goal:
   server's API hardening and the 7715 budget path (end-to-end).
 
 Artifacts:
-- `skills/intuition/delegation/test/unit.test.ts`, `skills/intuition/delegation/test/quest.test.ts`
+- `skills/intuition/delegation/test/unit.test.ts`, `skills/intuition/delegation/test/quest.test.ts`,
+  `skills/intuition/delegation/test/handoff.test.ts` (the `await-link` listener, with a temporary home and
+  a stand-in for the chain reads)
 - `skills/intuition/delegation/test/e2e-b3.ts`, `skills/intuition/delegation/test/e2e-b2.ts`
-- `skills/intuition/delegation/test/e2e-quest.ts` (Quest variant: ceilings, setup / link codes, the
-  `[working link, ceiling]` chain, redeemer check, revocation — fork only)
+- `skills/intuition/delegation/test/e2e-quest.ts` (Quest variant: ceilings, the agent delegation account
+  created by the agent, setup / link codes, the `await-link` browser handoff with its detached listener,
+  the `[working link, ceiling]` chain, redeemer check, revocation — fork only)
 
 Run:
 ```bash

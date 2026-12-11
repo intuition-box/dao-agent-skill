@@ -22,9 +22,10 @@ caps left, expiry, the delegator's balance and the agent's gas.
 
 Quest accounts have a `quest` block: per scope the `ceiling`, the `link` and `inForce` — the limits that
 apply now, the tighter of the two (`capLeft`, `expiresAt`, `methods`, and which one sets each). Use
-`inForce`. `inForce.state` other than `active` says what is missing: `link required` (ask the member to
-set limits in their Quest profile and paste the link code — `operations/agent-setup-quest.md` step 5),
-`link expired` / `link revoked` (same), `ceiling expired` / `ceiling revoked` (set up again).
+`inForce`. `inForce.state` other than `active` says what is missing: `link required` (run `await-link`:
+it opens the member's Quest profile, they set limits there and sign, the limits come back by themselves —
+`operations/agent-setup-quest.md` step 4), `link expired` / `link revoked` (same), `ceiling expired` /
+`ceiling revoked` (set up again). `quest.handoff` is present while such a handoff is waiting.
 
 ## Step 2: approval, then act
 
@@ -32,26 +33,30 @@ Apply `reference/autonomous-policy.md`. In `manual-review` mode (the default whe
 and whenever the policy requires review: run the command with `--dry-run`, show the user the simulated
 result (term, amount, receiver, expected shares / assets), and run it for real only after they approve.
 
+Every command below takes `--dry-run`: it runs all the checks and the simulation, sends nothing, and
+prints `status: "simulated"` with what would happen.
+
 ```bash
 # deposit: receiver is always the user; minShares from previewDeposit minus slippage (default 1%)
-node <skill>/delegation/run.mjs deposit --chain <chain> --account <EOA> --term <termId> --assets <TRUST> [--curve <id>] [--slippage 1]
+node <skill>/delegation/run.mjs deposit --chain <chain> --account <EOA> --term <termId> --assets <TRUST> [--curve <id>] [--slippage 1] [--dry-run]
 
 # withdraw: shares or --all; minAssets from previewRedeem minus slippage
-node <skill>/delegation/run.mjs withdraw --chain <chain> --account <EOA> --term <termId> (--shares <wei> | --all)
+node <skill>/delegation/run.mjs withdraw --chain <chain> --account <EOA> --term <termId> (--shares <wei> | --all) [--dry-run]
 
 # create atoms (repeat --atom); each pays exactly getAtomCost(), plus --deposit <TRUST> per atom if asked
-node <skill>/delegation/run.mjs create-atoms --chain <chain> --account <EOA> --atom "ipfs://…" [--atom …] [--atom-hex 0x…]
+node <skill>/delegation/run.mjs create-atoms --chain <chain> --account <EOA> --atom "ipfs://…" [--atom …] [--atom-hex 0x…] [--dry-run]
 
 # create triples (repeat --triple); all three terms must exist
-node <skill>/delegation/run.mjs create-triples --chain <chain> --account <EOA> --triple <s>,<p>,<o> [--triple …]
+node <skill>/delegation/run.mjs create-triples --chain <chain> --account <EOA> --triple <s>,<p>,<o> [--triple …] [--dry-run]
 ```
 
 Each command, in order:
 
 1. runs the **authority gate** (`reference/delegation-authority.md`) — revoked / expired / tampered stop here.
    Quest: the gate covers both the working link and the ceiling. With a ceiling but no working link the
-   command stops with `status: "action_required"`, `code: "link_required"`: nothing is sent — ask the member
-   to set the limits in their Quest profile and paste the link code, then `import-link`;
+   command stops with `status: "action_required"`, `code: "link_required"`: nothing is sent — run
+   `await-link` so the member sets the limits in their Quest profile (`operations/agent-setup-quest.md`
+   step 4; fallback: they paste the link code and you run `import-link`);
 2. checks the agent's gas; below 0.05 TRUST it refills min(0.2, what the period allows) from the B3 `gas`
    delegation or the B2 gas budget (a transaction of its own, reported as `gasRefill`);
 3. pre-checks balances, the remaining cap, term existence (no duplicate creations) and previews;
@@ -86,6 +91,7 @@ Follow `reference/post-write-verification.md` with these differences:
   required).
 - Report spending against the cap after each write when a cap exists (`status`; Quest: `inForce.capLeft`).
 - Quest: never look for a way around a missing, expired or too-tight working link (no older link, no
-  direct transaction "just this once"). The member changes limits in their Quest profile; you import the
-  new link code.
+  direct transaction "just this once"). The member changes limits in their Quest profile, which you
+  open with `await-link`; the new limits come back to you (or, as a fallback, they paste the new link
+  code and you import it).
 - B1 remains available for anything outside the delegations: offer it, don't switch silently.

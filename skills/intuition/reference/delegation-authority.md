@@ -48,9 +48,10 @@ own checks (Q1–Q3 and its half of Q6–Q7) run first, then the command returns
 Which grant is used for a scope: if both a direct delegation and a ceiling are on record, the one signed
 last. The other stays valid on-chain until revoked — `sign-eoa` lists it and recommends revoking.
 
-### When a link code is imported (`import-link`)
+### When a link code is imported (the `await-link` listener, or `import-link`)
 
-Nothing is stored unless every link of the code passes:
+The same function runs for both (`delegation/src/core/import-link.ts`): a code received from the member's
+browser is checked exactly like a pasted one. Nothing is stored unless every link of the code passes:
 
 - the code: prefix `quest-agent-link.v1`, `v: 1`, well-formed; `chainId` = the session chain;
 - `agent` = this agent's wallet (the OWS wallet, equal to `agent.json`); `wallet` has ceilings on record

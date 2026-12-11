@@ -27,8 +27,8 @@ delegation (`revoked <link>` / `already revoked` / `FAILED …`), `status: ok` o
 **Quest ceilings** (`operations/agent-setup-quest.md`) are signed by the same wallet, so the same command
 revokes them; they appear in `results` as `ceiling-<scope>:…`. Revoking a ceiling stops every working link
 under it, at once and on-chain — this is the member's kill switch, and it needs nothing from the Quest app.
-To only tighten or pause the day-to-day limits, the member changes them in their Quest profile instead and
-pastes the new link code. A working link alone can't be revoked from here: its delegator is the agent
+To only tighten or pause the day-to-day limits, the member changes them in their Quest profile instead
+(`await-link` opens it and brings the new limits back; `operations/agent-setup-quest.md`). A working link alone can't be revoked from here: its delegator is the agent
 delegation account, not the wallet.
 
 The revocations are always sent by the user's account (the DelegationManager requires it). If that

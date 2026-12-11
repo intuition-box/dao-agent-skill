@@ -41,7 +41,8 @@ each with `worksHere`, `requirement` and `howToMeet`.
   it (e.g. "run the agent on your own computer"), and offer B1 for the current task meanwhile.
 - Setup questions (permissions, caps, expiry, gas refill, …) are asked with the interactive question tool
   (`AskUserQuestion`), one question per call, waiting for each answer — never as plain text or a list
-  (`operations/delegation-setup-b3.md` step 2).
+  (`operations/delegation-setup-b3.md` step 2). Only on a host with no interactive question tool: plain
+  text, one decision per message, recommended option first, waiting for each answer.
 - The host only pre-selects the recommendation. A desktop-app user may be an engineer; a terminal user may
   not want to handle a private key. The user decides.
 - Never start a key import on a remote host (cloud agent, SSH, CI). Never ask for, accept, or print a
@@ -62,7 +63,7 @@ lockfile (≈ 20 s, needs npm registry access).
 `status` is one of `ok`, `success` (transaction mined), `simulated` (`--dry-run`), `partial` (some revocations
 failed), `action_required`, `missing` / `outdated` / `installed` (`ensure-ows`), or `error` with `code` and
 `reason`. Exception: `setup-server` prints `listening` when it starts and `ok` when it stops — run it in the
-background. In B2/B3 this JSON is the write's result; don't also emit a B1 unsigned transaction for it.
+background. (`await-link` is not an exception: it starts its own background listener and returns.) In B2/B3 this JSON is the write's result; don't also emit a B1 unsigned transaction for it.
 
 | Command | Who runs it | Purpose |
 |---|---|---|
@@ -72,14 +73,16 @@ background. In B2/B3 this JSON is the write's result; don't also emit a B1 unsig
 | `caps --chain C [--create X] [--deposit Y]` | agent | spending-limit options priced with live costs: Monthly (Recommended), Quick test, Unlimited, Custom amounts — each with what it allows ("about 20 atoms or claims") |
 | `wallet-check --wallet W [--address A]` | agent, only after the user says the one-liner is done | B3: confirms the user's key is gone from OWS (`present: false`) |
 | `sign-eoa --chain C --wallet W …` | **the user, in their terminal**, inside the one-line import → sign → delete the agent builds | B3: shows the permissions decoded from the exact data to sign + a safety check, signs only after the user types `yes`; 7702 upgrade if needed |
-| `sign-eoa --chain C --wallet W --via-account A …` | **the user, in their terminal**, same one-liner | Quest: signs `positions` / `create` as ceilings to the wallet's agent delegation account `A` (must be the derived one), redeemable only by the agent; prints the setup code |
-| `setup-code --chain C [--account <user EOA>]` | agent | Quest: the setup code again (`setupCode`), rebuilt from the stored ceilings |
-| `import-link --chain C --code <link code>` (or `--code-file <path>`) | agent, when the member pastes a link code | Quest: check the working link(s) against the ceilings and the chain, store them (replaces the current link of each scope) |
+| `sign-eoa --chain C --wallet W --via-account A …` | **the user, in their terminal**, same one-liner | Quest: signs `positions` / `create` as ceilings to the wallet's agent delegation account `A` (must be the derived one), redeemable only by the agent; saves the setup code; creates the agent delegation account if needed (sent and paid by the agent) |
+| `await-link --chain C [--account <user EOA>] [--quest-url U] [--timeout-min 30] [--no-open]` | agent, after the member says the signing is done | Quest: opens the member's Quest profile with the setup code and a return address on `127.0.0.1`, starts a detached listener that receives, checks and stores the working link(s), returns at once. Creates the agent delegation account if it is still missing |
+| `await-link --check --chain C [--account <user EOA>]` | agent, every 20–30 s while the member is in their Quest profile | Quest: the listener's state — `waiting`, `imported`, `expired`, `failed` |
+| `setup-code --chain C [--account <user EOA>]` | agent, fallback | Quest: the setup code (`setupCode`), rebuilt from the stored ceilings, for the member to paste in their Quest profile when the browser cannot reach the agent |
+| `import-link --chain C --code <link code>` (or `--code-file <path>`) | agent, fallback, when the member pastes a link code | Quest: the same checks and storage as the `await-link` listener (replaces the current link of each scope) |
 | `setup-server --chain C` | agent (background) | B2: serve the setup page on 127.0.0.1 |
 | `deposit`, `withdraw`, `create-atoms`, `create-triples` | agent | act under a delegation (`operations/delegated-write.md`) |
 | `fund --to smart-account\|agent` | agent | B2: pull TRUST from the matching 7715 budget |
 | `refill-gas` | agent | B3: pull TRUST for gas from the `gas` delegation |
-| `status [--account]` | agent | delegations (active / revoked / expired, older ones still valid), caps used, budgets, gas; Quest: ceiling, working link and the limits in force per scope |
+| `status [--account]` | agent | delegations (active / revoked / expired, older ones still valid), caps used, budgets, gas; Quest: ceiling, working link and the limits in force per scope, and a browser handoff still waiting (`quest.handoff`) |
 | `revoke --chain C --wallet W [--scopes …]` | **the user, in their terminal**, inside the one-line import → revoke → delete | B3: disable delegations, Quest ceilings included (the agent sponsors the fees if the account can't pay); B2: points to the page |
 
 `--chain mainnet|testnet` is **required** for every command that signs or sends (use the network the user
@@ -93,7 +96,7 @@ machines), `OWS_VAULT_PATH` (custom OWS vault), `INTUITION_RPC_URL` (RPC overrid
 Local state (no keys): `agent.json`, `delegations/<chainId>/<account>/<scope>.json` (current),
 `…/history/<scope>-<hash>.json` (every delegation ever signed, so replaced ones stay revocable),
 `…/budget-7715-<smart-account|gas>.json`; Quest: `…/ceiling-<scope>.json`, `…/link-<scope>.json`,
-`…/history/{ceiling,link}-<scope>-<hash>.json`, `…/quest-setup-code.txt`. Changing the agent wallet (`provision-agent --name other`)
+`…/history/{ceiling,link}-<scope>-<hash>.json`, `…/quest-setup-code.txt`, `…/quest-handoff.json` (+ `.log`; the state of the `await-link` listener). Changing the agent wallet (`provision-agent --name other`)
 makes every existing delegation unusable (`authority_wrong_delegate`) — set up again.
 
 ## Scopes
@@ -168,10 +171,11 @@ wallet (7702 EOA) ──ceiling──▶ agent delegation account ──working 
 | Delegator → delegate | the wallet → its agent delegation account | the agent delegation account → the agent |
 | `authority` | ROOT | the ceiling's struct hash |
 | Signed | in the user's terminal, `sign-eoa --via-account` (as in B3) | in the Quest web app, by the wallet in MetaMask; the account validates it through ERC-1271 |
+| Reaches the other side | handed to the Quest profile in the address the agent opens (`await-link`) | sent by the Quest profile to the agent's local listener (`await-link`) |
 | Caveats | the B3 caveats of the scope, same order, **plus `RedeemerEnforcer(agent)` last** | only tightening: any of AllowedMethods (subset of the ceiling's), NativeTokenTransferAmount (cumulative cap), Timestamp (expiry) — each at most once |
 | Scopes | `positions`, `create` — one ceiling each | one link per ceiling |
 | Recommended expiry | 365 days | set in the Quest profile |
-| Revoked by | the wallet, `revoke` (kills every link under it) | replaced by importing a new link code |
+| Revoked by | the wallet, `revoke` (kills every link under it) | replaced when new limits are imported |
 
 The `gas` scope is not part of it: the gas refill stays a direct wallet → agent delegation, as in B3.
 
@@ -184,6 +188,15 @@ code or a file. It is not the B2 smart account of the same wallet (different sal
 holds no funds and makes no calls: it only signs working links. (A MultiSigDeleGator can't be used here: it
 refuses signers that have code, and a 7702-upgraded wallet has code.)
 
+**Who deploys it.** The agent's wallet, at the end of `sign-eoa --via-account`, with the factory call
+`agentDelegationAccount()` computes — anyone may send it, the address and the owner depend only on the
+wallet. Right after the EIP-7702 upgrade the chain can refuse transactions from the member's own wallet
+for a while, so the Quest profile is not relied on for it. `sign-eoa` reports
+`agentDelegationAccount: {address, deployed, deployTx?}`; if the deployment fails the signing still
+succeeds, with `accountDeploy: {status: "failed", reason}`, and `await-link` tries again before it opens
+the browser. Code already at the address is accepted only if it is that Hybrid account, owned by the
+wallet alone.
+
 **Redemption.** The agent calls `redeemDelegations` with `permissionContext = abi.encode([link, ceiling])`
 (leaf first). The DelegationManager checks the link's signature with the account (ERC-1271), the ceiling's
 with the wallet, runs every caveat of both, then executes the call **as the wallet**. So receiver /
@@ -195,11 +208,47 @@ terms, args}], salt, signature}`.
 
 | Code | Prefix | JSON | Direction |
 |---|---|---|---|
-| Setup code | `quest-agent-setup.v1` | `{v:1, chainId, wallet, agent, account, ceilings:[…]}` | printed by `sign-eoa --via-account` / `setup-code`; the member pastes it in their Quest profile |
-| Link code | `quest-agent-link.v1` | `{v:1, chainId, wallet, agent, account, links:[…]}` | produced by the Quest app; the member pastes it to the agent; `import-link` checks and stores it |
+| Setup code | `quest-agent-setup.v1` | `{v:1, chainId, wallet, agent, account, ceilings:[…]}` | agent → Quest profile: in the address `await-link` opens (fallback: `setup-code`, pasted by the member) |
+| Link code | `quest-agent-link.v1` | `{v:1, chainId, wallet, agent, account, links:[…]}` | Quest profile → agent: sent to the `await-link` listener (fallback: pasted by the member, `import-link`) |
 
 Neither code holds a key. A setup code is usable only by the agent delegation account (its `delegate`),
 and through it only by the agent (redeemer). A link code is usable only by the agent (its `delegate`).
+
+### Browser handoff (`await-link`)
+
+The codes travel without being pasted, the way a command-line tool signs in through a browser:
+
+1. `await-link` starts a listener on `http://127.0.0.1:<port>/<id>` — loopback only, a random free port,
+   `<id>` = 32 random hex characters — in a detached process, and returns at once.
+2. It opens the member's browser at
+   `<quest url>#agent-setup=<setup code>&return=<encodeURIComponent(listener address)>`. The quest url is
+   `https://quest.dao.intuition.box/app/profile` unless `--quest-url` names another (`https://…`, or
+   `http://localhost…` for development; taken only from the prompt the member pasted). Everything is in
+   the fragment: nothing of it is sent to the Quest server.
+3. The member sets limits and signs; the Quest profile sends the link code to the listener.
+
+| Request (only on the exact path `/<id>`; anything else: 404, no CORS headers) | Answer |
+|---|---|
+| `OPTIONS` | 204, `Access-Control-Allow-Origin: <the request's Origin, or *>`, `Access-Control-Allow-Methods: POST, GET, OPTIONS`, `Access-Control-Allow-Headers: content-type`, `Access-Control-Allow-Private-Network: true`, `Access-Control-Max-Age: 600`, `Vary: Origin` |
+| `POST`, `text/plain` body = the link code (at most 64 KiB, else 413) | JSON with the same CORS headers: 200 `{"status":"ok","scopes":[…]}`, or 422 `{"status":"error","code":"…","reason":"…"}` with the codes of `import-link` (500 and `code: "unexpected"` when the check itself could not run, e.g. the RPC is down) |
+| `GET ?link=<link code>` | the same processing, answered with a small self-contained HTML page: success, or the reason in plain words |
+
+After an accepted code the listener stops; after a refused one it keeps listening. It stops by itself at
+the timeout (30 minutes by default). One listener per chain and wallet: a new `await-link` stops the
+previous one. Its state is `…/quest-handoff.json`:
+`{pid, port, id, startedAt, expiresAt, state: "waiting"|"imported"|"failed"|"expired", lastError?: {code, reason, at}, importedAt?, scopes?}`
+— read it with `await-link --check`.
+
+Why this is safe: the link code is not a secret (only the agent key can use it) and the setup code holds
+no key. Every request is untrusted input — any page or program on the computer may try the address — and
+goes through the full `import-link` checks, so the only thing a request can ever cause is the storage of
+limits **the member's wallet signed**, for this agent, within the ceiling. Nothing from a request is
+echoed back unescaped. The listener additionally refuses a code for another wallet than the one it was
+started for (`wallet_mismatch`).
+
+When it cannot work — the agent runs on another machine than the browser, a firewall or the browser
+blocks requests to `127.0.0.1`, the host kills background processes — use `setup-code` and `import-link`:
+the same codes, carried by the member.
 
 ### Security model
 
@@ -221,8 +270,8 @@ What holds on-chain, whatever the agent, the Quest app or anyone holding the cod
 - **Revoking the ceiling stops everything under it**, from the wallet alone (`revoke`).
 
 What the skill adds off-chain: it derives the account from the wallet; the pre-signing safety check
-requires the redeemer caveat and the right delegate (`unsafe_delegation` otherwise); `import-link` checks
-the link code end to end before storing anything; the authority gate re-checks both delegations before
+requires the redeemer caveat and the right delegate (`unsafe_delegation` otherwise); the `await-link`
+listener and `import-link` check the link code end to end before storing anything; the authority gate re-checks both delegations before
 every write (`reference/delegation-authority.md`).
 
 What stays at risk — say it to the member at setup:
@@ -233,7 +282,7 @@ What stays at risk — say it to the member at setup:
   (a fake Quest page, a compromised Quest app), the agent could act up to the ceiling — never beyond, and
   still only the agent key, still only to the member's own positions. Choose the ceiling as the most you
   would ever accept, not as a formality.
-- **Replaced links stay valid on-chain.** Importing a new link code replaces the link the agent *uses*; the
+- **Replaced links stay valid on-chain.** Importing new limits replaces the link the agent *uses*; the
   earlier link is not disabled on-chain (only the account could do it). This agent never uses a replaced
   link, and the agent key is the only one that could; a compromised agent key could, within that link's
   own limits and the ceiling. To be sure after lowering limits or if the agent's machine is in doubt:

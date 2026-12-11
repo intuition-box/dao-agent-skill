@@ -17,6 +17,7 @@ member).
    (`counter_term_id`) is AGAINST. This holds for entries, proposals and nominations alike.
 3. **Some claims count only when an admin backs them** (schedule, reward, membership). An agent that
    creates one of these changes nothing. Do not create them unless the member is an admin and asks.
+   You cannot list the admins yourself: see "Admins" below.
 4. **Never create a duplicate.** Search for the quest, entry or nomination first; if the claim exists,
    stake on it instead of creating it again.
 
@@ -41,7 +42,7 @@ There is one predicate for both levels, `best of`: entry → quest, quest → co
 | Entry | pinned schema.org Thing: `name`, `description`, `url`, optional `image` | `url` is the deliverable (a pull request, a video, an article) |
 | `Intuition.box Quest` | pinned Thing | the collection, object of every quest claim |
 | `best of`, `starts_on`, `ends_on`, `total cash prize` | pinned Things | the predicates |
-| Start and end times | **plain text**, the unix time in seconds, no leading zeros | the one exception to pinning: a contract reads them |
+| Start and end times | **plain text**, the unix time in seconds, no leading zeros | the one exception to pinning: a contract reads them. **Read the time from the atom's `data`, never from its `label`**: the graph labels a plain-text timestamp atom "json object" |
 | Account | its data is the **checksummed address** | subject of a nomination; not pinned |
 | `is member of`, `intuition.box` | pinned Things | the app also reads `is a member of` and `Intuition Box`; write the first wording |
 
@@ -61,7 +62,21 @@ On Intuition testnet (13579), for checking what the label search returns — sti
 - **Scheduled quest**: an admin holds shares on both. Its **session** runs from `starts_on` to `ends_on`
   (UTC, one week). Entries are submitted and votes count during the session.
 - Anyone can create a competing schedule triple; it is ignored. Read a quest's dates only from triples
-  an admin holds shares on. The admins are listed on the app's Members page as "approvers".
+  an admin holds shares on.
+- The date itself is the object atom's **`data`** (the unix time in seconds, as text). Its `label` is
+  not the date: for these plain-text atoms the graph's label reads "json object". Ask for `object { data }`
+  and convert that; if `data` is not a whole number of seconds, say you could not read the date.
+
+### Admins
+
+The skill cannot list the admins from the chain or the graph: nothing written there says who they are.
+The Quest app lists them on its **Members page, as "approvers"** (https://quest.dao.intuition.box).
+
+So whenever an answer depends on who the admins are — is this quest scheduled or still a proposal, which
+of two schedules counts, is this account a member yet, does this reward count — do not guess from who
+staked or who created the claim. Say what you can see (the claim exists, these accounts hold shares on
+it) and that it counts only if one of them is an admin, which the member can check on the Members page;
+or ask the member for the admins' addresses and work from those for the session.
 
 ### Propose a quest
 
@@ -106,6 +121,27 @@ Deposit FOR or AGAINST on `(entry, best of, quest)` during the session.
   app's vote delegation between members, which this skill does not handle.
 - Votes are positions: withdrawing one before the session ends removes it from the result.
 
+**A vote given as a percentage** ("put 30% on this entry") can mean two things. Ask which, before
+computing anything:
+
+- **a share of their voice on that quest** — after the vote, this entry weighs that share among
+  everything the wallet has staked on the quest's entries. Read the wallet's positions on every entry of
+  the quest, FOR and AGAINST, at their **current asset value** (shares converted to assets, not the
+  amounts once deposited); let `T` be their sum and `e` the part already on this entry and side. The
+  stake `x` to add satisfies `(e + x) / (T + x) = share`, so `x = (share × T − e) / (1 − share)` — with
+  nothing yet on this entry, `x / (T + x) = share`. If `T` is 0 any stake gives 100%: ask for an amount.
+  If `x` comes out negative they already hold more than that share; reaching it means withdrawing, or
+  staking on other entries. 100% is only possible when they hold nothing on the other entries. Tell the
+  member the amount this gives, in TRUST, before staking;
+- **a share of their limit** — that fraction of what the agent may still spend for them (`status` →
+  the `positions` limit in force, `capLeft`).
+
+**Taking a vote back needs withdrawals.** A vote is withdrawn with a redemption, which the agent can do
+only if the member's limits allow withdrawals: `status` → `quest.scopes.positions.inForce.methods` must
+list `redeem`. When it does not, **say so before placing the vote**: *"With your current limits I can
+place this vote but not take it back; you can withdraw it yourself at any time, or allow withdrawals in
+your Quest profile."* Then place it if they still want it.
+
 ## Member nominations
 
 Membership is the claim `(account, is member of, intuition.box)`. The claim alone makes no member: an
@@ -145,7 +181,8 @@ Filters for `triples(where: …)` (see `reference/graphql-queries.md` for the qu
   subject: { type: { _eq: "Account" } } }
 ```
 
-Ask for `term_id`, `counter_term_id`, `creator_id` and the subject's `label`. The GraphQL index lags the
+Ask for `term_id`, `counter_term_id`, `creator_id` and the subject's `label`; for schedule claims also
+the object's `data` (the time — its `label` reads "json object"). The GraphQL index lags the
 chain by a few seconds: after a write, confirm on chain (`reference/post-write-verification.md`) before
 trusting a query.
 
@@ -160,7 +197,8 @@ Atlas: `reference/atlas-ontology.md`.
 |---|---|---|
 | Propose a quest, submit an entry, nominate an account | atoms and a triple created | `create` |
 | Vote on entries, support or oppose a proposal or a nomination | a deposit | `positions` |
-| Take back a vote or a stake | a redemption | `positions`, with withdrawals allowed |
+| Take back a vote or a stake | a redemption | `positions`, with withdrawals allowed in the limits — say so before placing a vote when they are not |
 | Schedule a quest, set a reward, approve a member | an admin's wallet | not offered: do not attempt it for a non-admin |
+| Say who the admins are | — | not possible from the chain: the app's Members page lists them as "approvers" |
 
 Before a write, tell the member which claim will be created or staked, on which side, and for how much.
