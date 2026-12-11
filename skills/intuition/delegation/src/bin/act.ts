@@ -6,6 +6,7 @@
  * the agent's gas if needed, runs the authority gate and a simulation first; --dry-run stops after the
  * simulation.
  *
+ *   (every command takes --dry-run)
  *   run.mjs deposit        --chain C --account 0x… --term 0x… --assets 1.5 [--curve N] [--slippage 1]
  *   run.mjs withdraw       --chain C --account 0x… --term 0x… (--shares <wei> | --all) [--curve N] [--slippage 1]
  *   run.mjs create-atoms   --chain C --account 0x… --atom <ipfs://…|caip10:…> [--atom …] [--atom-hex 0x…] [--deposit <TRUST each>]
@@ -59,8 +60,8 @@ main(async () => {
       if (bad) fail(`authority_${bad.code}`, bad.reason, { scope, account, via: cur.ceiling.delegate });
       throw new ActionRequired(
         "link_required",
-        `the "${scope}" permission for ${account} goes through their agent delegation account, and no working link is on record for it — ask the member to set the limits in their Quest profile and paste the link code here`,
-        { chain: net.name, scope, account, agentDelegationAccount: cur.ceiling.delegate, next: `node <skill>/delegation/run.mjs import-link --chain ${net.name} --code <link code>` },
+        `the "${scope}" permission for ${account} goes through their agent delegation account, and no working link is on record for it — run await-link: it opens the member's Quest profile, they set the limits there and sign, and the limits come back to the agent`,
+        { chain: net.name, scope, account, agentDelegationAccount: cur.ceiling.delegate, next: `node <skill>/delegation/run.mjs await-link --chain ${net.name} --account ${account}   (fallback when the browser cannot reach the agent: setup-code, then import-link --code <link code>)` },
       );
     }
     const grant: Grant = cur.mode === "quest" ? { mode: "quest", ceiling: cur.ceiling, link: cur.link! } : cur;

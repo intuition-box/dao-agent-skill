@@ -8,11 +8,12 @@
  *   $INTUITION_HOME/delegations/<chainId>/<account>/link-<scope>.json          (Quest: agent delegation account → agent,
  *       signed by the member in the Quest app and imported with `import-link`)
  *   $INTUITION_HOME/delegations/<chainId>/<account>/history/{ceiling,link}-<scope>-<hash>.json
- *   $INTUITION_HOME/delegations/<chainId>/<account>/quest-setup-code.txt       (the code pasted in the Quest profile)
+ *   $INTUITION_HOME/delegations/<chainId>/<account>/quest-setup-code.txt       (the code handed to the Quest profile)
+ *   $INTUITION_HOME/delegations/<chainId>/<account>/quest-handoff.json         (Quest: state of the `await-link` listener)
  *   $INTUITION_HOME/agent.json                                        (agent OWS wallet name)
  * A signed delegation is a bearer credential only for its `delegate` (the agent), and holds no key.
  */
-import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { Address, Hex } from "viem";
@@ -122,6 +123,13 @@ function writePrivate(path: string, data: unknown) {
   } catch {}
 }
 
+/** Same, but readers never see a half-written file (the handoff state is polled while it changes). */
+function writePrivateAtomic(path: string, data: unknown) {
+  const tmp = `${path}.${process.pid}.tmp`;
+  writePrivate(tmp, data);
+  renameSync(tmp, path);
+}
+
 /**
  * Save as the current delegation for its scope, and archive it. Replacing the current file does not
  * disable the previous delegation on-chain; the archive keeps its full struct so it can still be revoked.
@@ -220,6 +228,45 @@ export function saveSetupCode(chainId: number, account: Address, code: string): 
     chmodSync(p, 0o600);
   } catch {}
   return p;
+}
+
+// ───────────────────────────── Quest: browser handoff (await-link) ─────────────────────────────
+
+/**
+ * State of the local listener that receives the link code from the member's Quest profile. Written by the
+ * listener process, read by `await-link --check` and `status`. Holds no key and no code.
+ */
+export type HandoffState = {
+  pid: number;
+  port: number;
+  /** 32 random hex chars: the only path the listener answers on. */
+  id: string;
+  startedAt: string;
+  expiresAt: string;
+  state: "waiting" | "imported" | "failed" | "expired";
+  /** The last refused link code (the listener keeps waiting), or why the listener failed. */
+  lastError?: { code: string; reason: string; at: string };
+  importedAt?: string;
+  scopes?: QuestScope[];
+};
+
+export const handoffPath = (chainId: number, account: Address) => join(dirFor(chainId, account), "quest-handoff.json");
+
+export function saveHandoff(chainId: number, account: Address, s: HandoffState): string {
+  mkdirSync(dirFor(chainId, account), { recursive: true, mode: 0o700 });
+  const p = handoffPath(chainId, account);
+  writePrivateAtomic(p, s);
+  return p;
+}
+
+export function loadHandoff(chainId: number, account: Address): HandoffState | null {
+  const p = handoffPath(chainId, account);
+  if (!existsSync(p)) return null;
+  try {
+    return JSON.parse(readFileSync(p, "utf8")) as HandoffState;
+  } catch {
+    return null; // being written, or damaged: treated as absent
+  }
 }
 
 /**

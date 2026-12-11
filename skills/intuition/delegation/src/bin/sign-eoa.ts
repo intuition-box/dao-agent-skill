@@ -22,8 +22,11 @@
  * Quest variant (operations/agent-setup-quest.md): with --via-account <agent delegation account> the
  * positions / create permissions are signed as *ceilings* to the wallet's agent delegation account (derived
  * here from the wallet; the flag must match), each with a redeemer restriction naming the agent's wallet.
- * The gas refill stays a direct permission. After signing, the command prints the setup code the member
- * pastes in their Quest profile, where the day-to-day limits are set.
+ * The gas refill stays a direct permission. After signing, the command saves the setup code and creates
+ * the agent delegation account if it does not exist yet (a permissionless factory call, sent and paid by
+ * the agent like the upgrade — a failure there is reported, never fatal: `await-link` retries it). The
+ * agent then hands the setup code to the member's Quest profile (`await-link`), where the day-to-day
+ * limits are set.
  *
  * Flags:
  *   --wallet <ows wallet>                 the OWS wallet holding the user's key (imported by the user)
@@ -51,6 +54,7 @@ import { revokeFromAccount, revokeKey, stillValid, type Revocable } from "../cor
 import { DEFAULTS, buildCeiling, buildScope, type ScopeName } from "../core/scopes.js";
 import { loadAgentConfig, loadCeiling, loadCeilingHistory, loadDelegation, loadHistory, saveCeiling, saveDelegation, saveSetupCode, type CeilingRecord, type DelegationRecord } from "../core/store.js";
 import { agentDelegationAccount } from "../core/quest.js";
+import { accountDeployJson, ensureAgentDelegationAccount, type AccountDeploy } from "../core/quest-account.js";
 import { currentSetupCode } from "../core/setup-code.js";
 import { checkSignedDelegation } from "../core/verify.js";
 import { describeDelegation } from "../core/describe.js";
@@ -388,6 +392,17 @@ main(async () => {
       }
     }
 
+    // 6. Quest: create the agent delegation account, from the agent's wallet — last, so that the agent's
+    //    gas first serves the revocations above. The member's wallet may be refused by the chain for a
+    //    while right after its upgrade, so the Quest profile can't be relied on to do it. The ceilings
+    //    are signed and saved at this point: a failure is reported, never fatal.
+    let deploy: AccountDeploy | null = null;
+    if (via) {
+      log("\n▸ Agent delegation account");
+      deploy = await ensureAgentDelegationAccount(client, net, account, () => agentWalletClient(net));
+      log(deploy.deployed ? (deploy.deployTx ? `  ✓ created in ${deploy.deployTx} (paid by the agent)` : "  ✓ already created") : `  could not be created now: ${deploy.failure} — your agent will try again`);
+    }
+
     // From on-chain state, so scopes revoked by an earlier, aborted run are reported too.
     const scopesNowWithoutDelegation: string[] = [];
     for (const sc of ["positions", "create", "gas"] as const) {
@@ -407,13 +422,14 @@ main(async () => {
       if (earlier.length - revokedPrevious.length > 0) say(`  ${earlier.length - revokedPrevious.length} earlier permission(s) are still valid — run revoke to cancel them.`);
       if (scopesNowWithoutDelegation.length) say(`  No active permission left for: ${scopesNowWithoutDelegation.join(", ")}.`);
       if (setup) {
-        say(`\n══ Your setup code — paste it in your Quest profile (one line) ══\n`);
-        say(setup.code);
-        say(`\n  It holds no key: only your agent delegation account can use it, and only your wallet owns that account.`);
-        say(`  It is also saved in ${setup.file.replace(homedir(), "~")} — your agent can show it again.`);
-        say(`  Then set the day-to-day limits in your Quest profile and paste the link code it gives you to your agent.`);
-      }
-      say(`  Back in the chat, tell your agent it's done.`);
+        if (deploy?.deployed) say(deploy.deployTx ? `  Your agent delegation account ${deploy.address} was created (paid by the agent): ${net.explorer}/tx/${deploy.deployTx}` : `  Your agent delegation account ${deploy.address} already exists.`);
+        else if (deploy) say(`  Your agent delegation account ${deploy.address} could not be created now (${deploy.failure}). Your agent will try again.`);
+        say(`\n  Next: back in the chat, tell your agent it's done. It opens your Quest profile in your browser:`);
+        say(`  set your day-to-day limits there and sign with your wallet. Your agent gets them back by itself —`);
+        say(`  there is nothing to copy or paste.`);
+        say(`  (Your setup is saved in ${setup.file.replace(homedir(), "~")}. It holds no key: only your agent delegation`);
+        say(`  account can use it, and only your wallet owns that account.)`);
+      } else say(`  Back in the chat, tell your agent it's done.`);
       return;
     }
     out({
@@ -422,7 +438,7 @@ main(async () => {
       path: "b3",
       account,
       agent,
-      ...(via && setup ? { via: "agent-delegation-account", agentDelegationAccount: via, setupCode: setup.code, setupCodeFile: setup.file, setupCodeScopes: setup.scopes } : {}),
+      ...(via && setup && deploy ? { via: "agent-delegation-account", ...accountDeployJson(deploy), setupCode: setup.code, setupCodeFile: setup.file, setupCodeScopes: setup.scopes } : {}),
       upgrade,
       delegations: saved,
       previousStillValid: earlier.length - revokedPrevious.length,
@@ -432,7 +448,7 @@ main(async () => {
       ...(sponsoredFees ? { feesSponsoredByAgent: sponsoredFees } : {}),
       keyHandling: wallet.ephemeral ? "temporary vault, deleted" : `OWS wallet "${wallet.name}" — still imported`,
       ...(wallet.ephemeral ? {} : { next: `the user deletes the imported key: ows wallet delete --wallet ${wallet.name} --confirm` }),
-      ...(setup ? { nextQuest: "the member pastes the setup code in their Quest profile, sets the day-to-day limits there, then pastes the link code back: import-link --chain … --code <link code>" } : {}),
+      ...(setup ? { nextQuest: "the agent runs await-link --chain …: it opens the member's Quest profile with this setup, the member sets the day-to-day limits there and signs, and the limits come back to the agent (fallback when the browser cannot reach the agent: setup-code, then import-link)" } : {}),
     });
   });
 });

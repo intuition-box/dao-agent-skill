@@ -26,6 +26,7 @@ const COMMANDS = {
   "wallet-check": ["src/bin/wallet-check.ts"],
   "setup-code": ["src/bin/setup-code.ts"],
   "import-link": ["src/bin/import-link.ts"],
+  "await-link": ["src/bin/await-link.ts"],
   caps: ["src/bin/caps.ts"],
   "setup-server": ["src/bin/setup-server.ts"],
   status: ["src/bin/status.ts"],

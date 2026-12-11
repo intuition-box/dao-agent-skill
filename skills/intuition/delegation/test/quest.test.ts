@@ -10,8 +10,7 @@ import { test } from "node:test";
 import { Implementation, getSmartAccountsEnvironment } from "@metamask/smart-accounts-kit";
 import { getCounterfactualAccountData } from "@metamask/smart-accounts-kit/utils";
 import { keccak256, parseEther, stringToHex, toFunctionSelector, toHex, type Address, type Hex } from "viem";
-import { privateKeyToAccount, sign, serializeSignature } from "viem/accounts";
-import { delegationDigest, delegationHash, fromJson, permissionContext, toJson, type Caveat, type Delegation } from "../src/core/delegation.js";
+import { delegationHash, fromJson, permissionContext, toJson, type Caveat, type Delegation } from "../src/core/delegation.js";
 import { describeDelegation } from "../src/core/describe.js";
 import { FRAMEWORK, NETWORKS } from "../src/core/networks.js";
 import {
@@ -26,21 +25,14 @@ import {
   checkLinkAgainstCeiling,
   decodeLinkCode,
   decodeSetupCode,
-  encodeLinkCode,
   encodeSetupCode,
   tighter,
   toCodeDelegation,
 } from "../src/core/quest.js";
 import { CREATE_METHODS, POSITION_METHODS, buildCeiling, buildScope, caveat } from "../src/core/scopes.js";
 import { decodePermissionContext } from "../src/core/verify.js";
+import { AGENT, E, MV, NOW, OTHER, USER, linkCode, mkCeiling, mkLink } from "./fixtures.js";
 
-const USER_KEY = ("0x" + "11".repeat(32)) as Hex;
-const USER = privateKeyToAccount(USER_KEY).address;
-const AGENT = "0x2222222222222222222222222222222222222222" as Address;
-const OTHER = "0x3333333333333333333333333333333333333333" as Address;
-const MV = NETWORKS.testnet.multiVault;
-const NOW = 1_800_000_000;
-const E = FRAMEWORK.enforcers;
 const sel = (sig: string) => toFunctionSelector(`function ${sig}`);
 
 const refuses = (fn: () => unknown, code: string) =>
@@ -104,12 +96,6 @@ test("a ceiling is the direct scope's caveats, in order, plus the redeemer last"
   assert.equal(create.caveats[1]!.terms, "0x" + CREATE_METHODS.map((m) => sel(m).slice(2)).join(""));
 });
 
-const mkCeiling = async (scope: "positions" | "create" = "positions"): Promise<Delegation> => {
-  const account = (await agentDelegationAccount(USER)).address;
-  const { caveats } = buildCeiling(scope, { account: USER, multiVault: MV, capWei: parseEther("5"), expiresAt: NOW + 365 * 86400, agent: AGENT, now: NOW });
-  return { delegate: account, delegator: USER, authority: FRAMEWORK.rootAuthority, caveats, salt: 2n ** 200n + 5n, signature: ("0x" + "ab".repeat(65)) as Hex };
-};
-
 test("the pre-signing check requires the redeemer in ceiling mode and refuses anything else", async () => {
   const via = (await agentDelegationAccount(USER)).address;
   const ctx = { account: USER, agent: AGENT, multiVault: MV, via };
@@ -155,14 +141,6 @@ test("setup code: one line, fixed prefix, base64url JSON, round trip with 32-byt
   refuses(() => decodeLinkCode(code), "wrong_code_type");
 });
 
-const mkLink = async (ceiling: Delegation, caveats: Caveat[], over: Partial<Delegation> = {}): Promise<Delegation> => {
-  const d: Delegation = { delegate: AGENT, delegator: ceiling.delegate, authority: delegationHash(ceiling), caveats, salt: 99n, signature: "0x", ...over };
-  // What the Quest app does: the wallet's 65-byte ECDSA over the DelegationManager EIP-712 digest.
-  d.signature = serializeSignature(await sign({ hash: delegationDigest(d, 13579), privateKey: USER_KEY }));
-  return d;
-};
-const linkCode = (links: Delegation[], over: Record<string, unknown> = {}) =>
-  encodeLinkCode({ chainId: 13579, wallet: USER, agent: AGENT, account: links[0]!.delegator, links: links.map(toCodeDelegation), ...over } as any);
 const raw = (prefix: string, body: unknown) => `${prefix}.${Buffer.from(JSON.stringify(body)).toString("base64url")}`;
 
 test("link code decoding: shape, version and type refusals", async () => {

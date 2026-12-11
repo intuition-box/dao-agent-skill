@@ -9,7 +9,8 @@
  *  - The ceiling is signed in the user's terminal (`sign-eoa --via-account`): the usual scope caveats plus
  *    a RedeemerEnforcer caveat naming the agent's wallet.
  *  - The working link is signed by the user's wallet in the Quest web app and can only tighten the
- *    ceiling. The skill never signs it: the member pastes a "link code", `import-link` checks it.
+ *    ceiling. The skill never signs it: the Quest profile sends a "link code" to the local listener of
+ *    `await-link` (or the member pastes it, `import-link`); the same checks run either way.
  *  - The agent redeems the chain [link, ceiling] (leaf first); the call runs as the user's wallet.
  *
  * Exchange formats (shared with the Quest app), one line each: `<prefix>.<base64url(UTF-8 JSON), no padding>`.
@@ -249,7 +250,7 @@ export function checkLinkAgainstCeiling(link: Delegation, ceiling: Delegation, c
 /** The agent delegation account must be deployed, a HybridDeleGator, owned by the wallet, with no passkey. */
 export async function checkAccountOnChain(client: PublicClient, account: Address, wallet: Address): Promise<{ code: string; reason: string } | null> {
   const kind = await accountKind(client, account);
-  if (kind === "eoa") return { code: "account_not_deployed", reason: `the agent delegation account ${account} is not deployed yet — finish the setup in your Quest profile` };
+  if (kind === "eoa") return { code: "account_not_deployed", reason: `the agent delegation account ${account} is not deployed yet — run await-link (the agent creates it), or finish the setup in your Quest profile` };
   if (kind !== "hybrid") return { code: "account_not_hybrid", reason: `${account} is "${kind}", not a Hybrid agent delegation account` };
   const [owner, passkeys] = await Promise.all([
     client.readContract({ address: account, abi: hybridAbi, functionName: "owner" }),

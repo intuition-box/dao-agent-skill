@@ -1,7 +1,8 @@
 /**
  * What can the agent do right now? Per account on the chain: path, delegator kind, each delegation
  * (active / revoked / expired), cap used, 7715 budget, agent gas. Quest accounts also show, per scope, the
- * ceiling, the working link, and the limits in force (the tighter of the two).
+ * ceiling, the working link, and the limits in force (the tighter of the two), plus a browser handoff
+ * that is still waiting for the member (`await-link`).
  *
  *   node delegation/run.mjs status [--chain mainnet] [--account 0x…]
  */
@@ -12,7 +13,8 @@ import { main, needAddress, out, parseArgs, str } from "../core/cli.js";
 import { fromJson } from "../core/delegation.js";
 import { FRAMEWORK, resolveNetwork } from "../core/networks.js";
 import { agentWalletName } from "../core/ows.js";
-import { QUEST_SCOPES, currentGrant, listAccounts, loadAgentConfig, loadBudget, loadCeiling, loadCeilingHistory, loadDelegation, loadHistory, loadLink } from "../core/store.js";
+import { QUEST_SCOPES, currentGrant, listAccounts, loadAgentConfig, loadBudget, loadCeiling, loadCeilingHistory, loadDelegation, loadHandoff, loadHistory, loadLink } from "../core/store.js";
+import { handoffAnswers } from "../core/handoff.js";
 import { capUsage } from "../core/verify.js";
 import { SELECTOR_NAMES } from "../core/describe.js";
 import { agentDelegationAccount, ceilingRedeemer, checkAccountOnChain, tighter } from "../core/quest.js";
@@ -131,7 +133,13 @@ main(async () => {
     if (questAccount) {
       const derived = (await agentDelegationAccount(account)).address;
       const problem = derived.toLowerCase() !== questAccount.toLowerCase() ? { code: "account_mismatch", reason: `the ceilings name ${questAccount}, the wallet's agent delegation account is ${derived}` } : await checkAccountOnChain(client, derived, account);
-      quest = { agentDelegationAccount: questAccount, accountState: problem ? problem.code : "deployed, owned by the wallet", scopes: questScopes };
+      // A browser handoff in progress (await-link): the member is setting limits in their Quest profile.
+      const handoff = loadHandoff(net.chainId, account);
+      const waiting =
+        handoff?.state === "waiting"
+          ? { state: "waiting", listening: await handoffAnswers(handoff), startedAt: handoff.startedAt, expiresAt: handoff.expiresAt, ...(handoff.lastError ? { lastError: handoff.lastError } : {}), next: "await-link --check" }
+          : null;
+      quest = { agentDelegationAccount: questAccount, accountState: problem ? problem.code : "deployed, owned by the wallet", ...(waiting ? { handoff: waiting } : {}), scopes: questScopes };
     }
 
     const budgets: Record<string, unknown> = {};
